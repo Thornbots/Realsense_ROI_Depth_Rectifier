@@ -78,6 +78,10 @@ protected:
         d.bbox.center.position.x = valid_box ? 320 : -1000;
         d.bbox.center.position.y = 320;
         d.bbox.size_x = d.bbox.size_y = 40;
+        vision_msgs::msg::ObjectHypothesisWithPose hypothesis;
+        hypothesis.hypothesis.class_id = "3";
+        hypothesis.hypothesis.score = 0.9;
+        d.results.push_back(hypothesis);
         msg.detections.push_back(d);
       }
       boxes->publish(msg);

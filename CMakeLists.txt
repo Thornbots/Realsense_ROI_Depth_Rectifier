@@ -76,6 +76,8 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_frame_output rclcpp rclcpp_components sensor_msgs geometry_msgs
     vision_msgs realsense2_camera_msgs cv_bridge dji_serial_bridge)
   target_link_libraries(test_frame_output roi_depth_node)
+  ament_add_gtest(test_detection_label test/test_detection_label.cpp)
+  target_include_directories(test_detection_label PRIVATE src)
   ament_add_gtest(test_stamp_diff test/test_stamp_diff.cpp)
   target_include_directories(test_stamp_diff PRIVATE src)
   ament_target_dependencies(test_stamp_diff rclcpp)
