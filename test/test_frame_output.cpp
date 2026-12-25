@@ -181,6 +181,42 @@ TEST_P(FrameOutput, ExactSyncWaitsAndPreservesOrder)
   EXPECT_EQ(received[2].detections.size(), 1u);
 }
 
+// Keypoints trail depth by three frames, as from a detector, and one depth frame is lost.
+TEST_P(FrameOutput, ExactSyncRecoversFromOneMissingDepth)
+{
+  if (GetParam() != "exact") {GTEST_SKIP();}
+  calibrate();
+  constexpr int kLost = 5, kLast = 25, kDelay = 3;
+  for (int sec = 1; sec <= kLast + kDelay; ++sec) {
+    if (sec != kLost) {send_depth(sec);}
+    if (sec > kDelay) {send(sec - kDelay, true);}
+  }
+  ASSERT_EQ(received.size(), static_cast<size_t>(kLast));
+  for (int i = 0; i < kLast; ++i) {
+    EXPECT_EQ(received[i].header.stamp.sec, i + 1);
+    EXPECT_EQ(received[i].detections.size(), i + 1 == kLost ? 0u : 1u) << "stamp " << i + 1;
+  }
+}
+
+// Both queues overflow before calibration arrives.
+TEST_P(FrameOutput, ExactSyncRecoversFromLateCalibration)
+{
+  if (GetParam() != "exact") {GTEST_SKIP();}
+  constexpr int kCalibrated = 20, kLast = 30, kDelay = 3;
+  for (int sec = 1; sec <= kLast + kDelay; ++sec) {
+    send_depth(sec);
+    if (sec > kDelay) {send(sec - kDelay, true);}
+    if (sec == kCalibrated) {calibrate();}
+  }
+  ASSERT_EQ(received.size(), static_cast<size_t>(kLast));
+  for (int i = 0; i < kLast; ++i) {
+    // The eight inputs still queued at calibration are answered with depth.
+    const bool overflowed = i + 1 <= kCalibrated - kDelay - 8;
+    EXPECT_EQ(received[i].header.stamp.sec, i + 1);
+    EXPECT_EQ(received[i].detections.size(), overflowed ? 0u : 1u) << "stamp " << i + 1;
+  }
+}
+
 // Colour pixel (500, 400) lies outside the cached 320x240 depth image.
 TEST_P(FrameOutput, IgnoresDepthOfAnotherSize)
 {
