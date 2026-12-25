@@ -102,4 +102,7 @@ TEST(DepthMatcher, SubsampledFullImageAndNoDepth)
   EXPECT_NEAR(*z, 3.0, 0.05);
   depth.setTo(0);
   EXPECT_FALSE(matcher.mean({300, 200, 20, 20}, depth, 0.001f, 0.1f, 10.0f));
+  // An image of another size is refused, not read out of bounds.
+  const cv::Mat small(240, 320, CV_16UC1, cv::Scalar(2000));
+  EXPECT_FALSE(matcher.mean({490, 390, 20, 20}, small, 0.001f, 0.1f, 10.0f));
 }

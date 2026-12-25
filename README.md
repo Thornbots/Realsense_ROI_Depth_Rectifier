@@ -39,7 +39,8 @@ so the LUT can be built.
 | `/cv/panel_detections` | `dji_serial_bridge/msg/PanelDetectionArray` | One entry per detection with valid depth: 4 corners + center in the camera body frame (metres), depth, confidence, class_id, and the plate normal when `has_normal` |
 
 Each driving input publishes exactly one array, including an empty array when no
-detections survive or calibration or depth is missing or stale. With
+detections survive or calibration or depth is missing or stale. Depth frames
+whose size differs from the active depth `camera_info` count as missing. With
 `exact_stamp_sync`, keypoint inputs wait in order for calibration and identical-stamp
 depth. This mode requires reliable depth and camera-info publishers. Both queues hold eight frames; overflow drops the oldest with a warning,
 and a dropped keypoint input publishes an empty array to preserve output order.
@@ -179,6 +180,11 @@ mode the 3σ gate below then usually keeps the PnP range.
 | `max_reproj_err_px` | `3.0` | RMS reprojection gate, colour px |
 | `normal_yaw_std_floor_rad` | `0.03` | Lower bound on `normal_yaw_std` |
 | `depth_noise_base_m`/`depth_noise_range_coeff` | `0.03`/`0.01` | Depth σ = base + coeff·z², for range fusion |
+| `extrinsics.rotation`/`extrinsics.translation` | empty | Depth→colour, 9 values column-major and 3 in metres; `extrinsics_relay_node` sets them. Both are needed before any detection is published |
+
+Startup fails on a zero, negative or nonfinite `keypoint_px_std` or depth σ
+(one of the two depth terms may be 0), a yaw floor outside 0–π, or malformed
+extrinsics. Malformed runtime extrinsics are rejected.
 
 The two plate values come from the new dot-matrix panel's CAD, which
 doesn't exist yet; [context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits).

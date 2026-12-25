@@ -39,7 +39,7 @@ public:
 
   // Mean optical depth (colour frame, metres) of the surface visible in roi
   // (colour px, inside the image); nullopt when no valid depth lands there.
-  // depth is 16UC1 at the configured size.
+  // Any depth image but 16UC1 at the configured size is refused (nullopt).
   std::optional<float> mean(
     const cv::Rect & roi, const cv::Mat & depth, float scale, float min_m, float max_m);
 
