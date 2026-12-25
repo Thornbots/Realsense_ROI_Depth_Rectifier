@@ -62,7 +62,8 @@
 //   1. Map bbox from network space to color space: subtract the letterbox
 //      padding, then divide by the uniform resize scale.
 //   2. Mean depth is sampled over the inner center_sample_fraction of the
-//      bbox using the prebuilt color->depth pixel LUT (no full-frame align).
+//      bbox from the depth pixels that reproject into it at their own range
+//      (depth_match.hpp; no full-frame align).
 //   3. The bbox centre and its 4 corners are deprojected at that same depth
 //      (planar-panel assumption) via rs2_deproject_pixel_to_point, which
 //      applies the full Brown-Conrady distortion model. bbox.center.theta
@@ -102,6 +103,7 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <vision_msgs/msg/detection2_d.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
+#include "depth_match.hpp"
 #include "detection_label.hpp"
 #include "plate_pose.hpp"
 #include "roi_depth_node.hpp"
@@ -206,20 +208,6 @@ public:
             for (int i = 0; i < 9; ++i) {d2c.rotation[i] = static_cast<float>(rot[i]);}
             for (int i = 0; i < 3; ++i) {d2c.translation[i] = static_cast<float>(trans[i]);}
             depth_to_color_ = d2c;
-          // Invert: c2d.R = d2c.R^T, c2d.t = -R^T * t
-            rs2_extrinsics c2d{};
-            for (int r = 0; r < 3; ++r) {
-              for (int c = 0; c < 3; ++c) {
-                c2d.rotation[r * 3 + c] = d2c.rotation[c * 3 + r];
-              }
-            }
-            for (int i = 0; i < 3; ++i) {
-              c2d.translation[i] = 0;
-              for (int j = 0; j < 3; ++j) {
-                c2d.translation[i] -= c2d.rotation[i * 3 + j] * d2c.translation[j];
-              }
-            }
-            color_to_depth_ = c2d;
             extr_ready_ = true;
             extr_param_timer_->cancel();
             tryBuildLut();
@@ -296,13 +284,12 @@ private:
 
   rclcpp::TimerBase::SharedPtr extr_param_timer_;
 
-  struct DepthPx { int16_t u, v; };
-  std::vector<DepthPx> lut_;
+  DepthMatcher matcher_;  // guarded by lut_mutex_, as is everything it is built from
   std::mutex lut_mutex_;
   bool lut_ready_{false};
 
   rs2_intrinsics depth_intr_{}, color_intr_{};
-  rs2_extrinsics depth_to_color_{}, color_to_depth_{};
+  rs2_extrinsics depth_to_color_{};
   bool depth_intr_ready_{false}, color_intr_ready_{false}, extr_ready_{false};
 
   // Snapshot of intrinsics used for the current LUT — compared against
@@ -392,31 +379,13 @@ private:
 
     // Mark LUT invalid during rebuild so frames cannot use incomplete data
     lut_ready_ = false;
-    lut_.resize(static_cast<size_t>(cw * ch));
-
-    for (int vc = 0; vc < ch; ++vc) {
-      for (int uc = 0; uc < cw; ++uc) {
-        float cpx[2] = {static_cast<float>(uc), static_cast<float>(vc)};
-        float cpt[3], dpt[3], dpx[2];
-        rs2_deproject_pixel_to_point(cpt, &color_intr_, cpx, 1.0f);
-        rs2_transform_point_to_point(dpt, &color_to_depth_, cpt);
-        rs2_project_point_to_pixel(dpx, &depth_intr_, dpt);
-        int ud = static_cast<int>(std::round(dpx[0]));
-        int vd = static_cast<int>(std::round(dpx[1]));
-        DepthPx & e = lut_[vc * cw + uc];
-        if (ud >= 0 && ud < dw && vd >= 0 && vd < dh) {
-          e.u = int16_t(ud); e.v = int16_t(vd);
-        } else {
-          e.u = -1; e.v = -1;
-        }
-      }
-    }
+    matcher_.configure(depth_intr_, color_intr_, depth_to_color_);
 
     // Snapshot the intrinsics used for this build so we can detect future changes
     lut_depth_intr_ = depth_intr_;
     lut_color_intr_ = color_intr_;
     lut_ready_ = true;
-    RCLCPP_INFO(get_logger(), "LUT built: %dx%d entries.", cw, ch);
+    RCLCPP_INFO(get_logger(), "LUT built: %dx%d entries.", dw, dh);
   }
 
   // Mean depth over the inner center_sample_fraction of a colour-space box;
@@ -439,31 +408,10 @@ private:
       return std::nullopt;
     }
 
-    const int dw = depth_intr_.width;
-    const int dh = depth_intr_.height;
-    const int color_w = color_intr_.width;
-    const float ds = static_cast<float>(depth_scale_);
-    const float dmin = static_cast<float>(min_depth_m_);
-    const float dmax = static_cast<float>(max_depth_m_);
-
-    double sum = 0.0; uint32_t count = 0;
-    {
-      std::lock_guard lk(lut_mutex_);
-      for (int vc = y0; vc <= y1; ++vc) {
-        const DepthPx * row = lut_.data() + vc * color_w;
-        for (int uc = x0; uc <= x1; ++uc) {
-          const DepthPx & dp = row[uc];
-          if (dp.u < 0 || dp.v < 0 || dp.u >= dw || dp.v >= dh) {continue;}
-          uint16_t raw = D.at<uint16_t>(dp.v, dp.u);
-          if (raw == 0) {continue;}
-          float m = raw * ds;
-          if (m < dmin || m > dmax) {continue;}
-          sum += m; count++;
-        }
-      }
-    }
-    if (count == 0) {return std::nullopt;}
-    return static_cast<float>(sum / count);
+    std::lock_guard lk(lut_mutex_);
+    return matcher_.mean(
+      cv::Rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1), D, static_cast<float>(depth_scale_),
+      static_cast<float>(min_depth_m_), static_cast<float>(max_depth_m_));
   }
 
   static geometry_msgs::msg::Point32 toPoint(const cv::Vec3d & body)

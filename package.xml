@@ -4,7 +4,7 @@
   <name>roi_depth_query</name>
   <version>0.1.0</version>
   <description>
-    Efficient ROI depth lookup using a colour→depth pixel LUT.
+    Efficient ROI depth lookup by reprojecting depth pixels at their own range.
     Computes the non-zero mean depth (metres) inside a bounding box expressed
     in colour-image coordinates without running full-frame rs2::align.
   </description>
