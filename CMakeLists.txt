@@ -24,7 +24,8 @@ find_package(geometry_msgs REQUIRED)
 find_package(dji_serial_bridge REQUIRED)
 
 # ── roi_depth_node (composable) ──────────────────────────────────────────────
-add_library(roi_depth_node SHARED src/roi_depth_node.cpp src/plate_pose.cpp)
+add_library(roi_depth_node SHARED
+  src/roi_depth_node.cpp src/plate_pose.cpp src/depth_match.cpp)
 target_include_directories(roi_depth_node PRIVATE src)
 ament_target_dependencies(roi_depth_node
   rclcpp rclcpp_components
@@ -87,6 +88,16 @@ if(BUILD_TESTING)
   ament_add_gtest(test_plate_pose test/test_plate_pose.cpp src/plate_pose.cpp)
   target_include_directories(test_plate_pose PRIVATE src ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(test_plate_pose ${OpenCV_LIBS})
+  ament_add_gtest(test_depth_match test/test_depth_match.cpp src/depth_match.cpp)
+  target_include_directories(test_depth_match PRIVATE
+    src ${realsense2_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(test_depth_match ${realsense2_LIBRARY} ${OpenCV_LIBS})
+  ament_add_gtest(test_range_match test/test_range_match.cpp)
+  target_include_directories(test_range_match PRIVATE
+    src ${realsense2_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS})
+  ament_target_dependencies(test_range_match rclcpp rclcpp_components sensor_msgs geometry_msgs
+    vision_msgs realsense2_camera_msgs cv_bridge dji_serial_bridge)
+  target_link_libraries(test_range_match roi_depth_node)
 endif()
 
 ament_package()

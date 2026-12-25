@@ -11,8 +11,8 @@ With armor keypoints it also solves each plate's pose and normal.
   or /cv/armor_keypoints (ArmorKeypointsArray)  input_mode: armor_keypoints
         │   network space, ALL detections
         ▼
-  roi_depth_node   ← maps bbox/keypoints network->color, samples depth LUT,
-                      deprojects bbox centre + 4 corners, or solves the
+  roi_depth_node   ← maps bbox/keypoints network->color, matches depth
+                      pixels to the bbox, deprojects bbox centre + 4 corners, or solves the
                       plate pose from keypoints, per detection
         │
         └──▶  /cv/panel_detections  (dji_serial_bridge/msg/PanelDetectionArray)
@@ -131,6 +131,27 @@ color_y = (net_y - pad_y) * color_h / resized_h
 Before 2026-09-26 the node stretched instead (`color_y = net_y * 0.75`),
 which is right only at the image centre row. At the top and bottom of the
 picture it was off by 60 px, and every box came out 25% too short.
+
+### Depth-to-colour match
+
+The two cameras sit about 15 mm apart, so the pixel offset between them
+depends on range: f·B/z. A fixed colour→depth lookup is right at one range
+only and can read the background behind a small, distant plate. For each box,
+[`DepthMatcher`](src/depth_match.hpp) instead:
+
+1. Bounds the depth-image region the box's inner fraction can see between
+   `min_depth_m` and `max_depth_m`.
+2. Moves every valid depth pixel there into the colour camera at its own
+   measured range (rays precomputed per profile) and keeps those landing in
+   the box.
+3. Drops points hidden behind a nearer surface, over 10% closer, at the same
+   colour pixel: the depth camera can see past a close plate's edge.
+4. Averages the rest, as optical depth in the colour frame.
+
+Cost per box is bounded: at most 256×64 depth candidates and a 64×64
+colour grid; larger regions are subsampled evenly. If the plate itself returned
+no depth, a background seen past its edge can still be sampled; in keypoint
+mode the 3σ gate below then usually keeps the PnP range.
 
 ## Parameters (`roi_depth_node`)
 
