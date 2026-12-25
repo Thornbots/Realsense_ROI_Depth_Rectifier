@@ -23,4 +23,4 @@ jobs:
     uses: Thornbots/thornbots_workspace/.github/workflows/ros.yml@83a0e84847a50bcfac59d95719df9aa0037be8cd
     with:
       package-repo: Realsense_ROI_Depth_Rectifier
-      workspace-ref: 073cbb7a3606eb2a4ac7a1e249490861707d5652
+      workspace-ref: 750f7fe90ed45f3c4dd92df3f597b462a3203e1d
