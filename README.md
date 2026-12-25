@@ -30,7 +30,11 @@ republishes the winner as a singular `PanelDetection` on
 
 `extrinsics_relay_node` is a one-shot helper that forwards the
 `/extrinsics/depth_to_color` topic into `roi_depth_node`'s parameter server
-so the LUT can be built.
+so the LUT can be built. It sets rotation and translation atomically and
+retries every 1–8 s until `roi_depth_node` answers. It exits 0 only once both
+are accepted, or if interrupted; a rejection, or no answer within
+`forward_timeout_s` (default 300) of the sample arriving, is logged as an
+error and exits 1.
 
 ## Published topic
 
