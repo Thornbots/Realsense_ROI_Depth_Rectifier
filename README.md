@@ -46,8 +46,10 @@ Each driving input publishes exactly one array, including an empty array when no
 detections survive or calibration or depth is missing or stale. Depth frames
 whose size differs from the active depth `camera_info` count as missing. With
 `exact_stamp_sync`, keypoint inputs wait in order for calibration and identical-stamp
-depth. This mode requires reliable depth and camera-info publishers. Both queues hold eight frames; overflow drops the oldest with a warning,
-and a dropped keypoint input publishes an empty array to preserve output order.
+depth. This mode requires reliable depth and camera-info publishers. Once calibrated, an input whose
+depth is missing is dropped as soon as a later-stamped depth frame arrives. The keypoint queue holds
+eight inputs; the depth queue holds eight frames plus any that queued inputs still need. Overflow
+drops the oldest with a warning. Every dropped keypoint input publishes an empty array, in order.
 
 `header.frame_id` comes from the `output_frame_id` parameter (default
 `camera`, matching the URDF's camera link). `header.stamp` matches the

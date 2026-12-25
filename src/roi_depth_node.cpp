@@ -235,13 +235,8 @@ public:
       [this](sensor_msgs::msg::Image::ConstSharedPtr m) {
         {std::lock_guard lk(depth_mutex_);
           recent_depth_.push_back(m);
-          if (recent_depth_.size() > kDepthHistory) {
-            if (exact_stamp_sync_ && input_mode_ == "armor_keypoints") {
-              RCLCPP_WARN(get_logger(), "Exact sync depth buffer full; dropping oldest depth.");
-            }
-            recent_depth_.pop_front();
-          }
-        }
+          latest_depth_stamp_ = m->header.stamp;
+          evictDepth();}
         drainExact();
       });
 
@@ -349,6 +344,7 @@ private:
   static constexpr size_t kDepthHistory = 8;  // ~130 ms at 60 Hz
   std::mutex depth_mutex_;
   std::deque<sensor_msgs::msg::Image::ConstSharedPtr> recent_depth_;
+  std::optional<builtin_interfaces::msg::Time> latest_depth_stamp_;  // last received
 
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr depth_info_sub_, color_info_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_sub_;
@@ -690,6 +686,41 @@ private:
     panel_array_pub_->publish(out);
   }
 
+  // Keep the newest kDepthHistory frames, plus those queued keypoints still
+  // wait for (at most another kDepthHistory). Caller holds depth_mutex_.
+  void evictDepth()
+  {
+    const auto unclaimed = [this](const auto & depth) {
+        return std::none_of(
+          pending_keypoints_.begin(), pending_keypoints_.end(),
+          [&depth](const auto & k) {return k->header.stamp == depth->header.stamp;});
+      };
+    if (static_cast<size_t>(std::count_if(recent_depth_.begin(), recent_depth_.end(), unclaimed)) <=
+      kDepthHistory)
+    {
+      return;
+    }
+    if (exact_stamp_sync_ && input_mode_ == "armor_keypoints") {
+      RCLCPP_WARN(get_logger(), "Exact sync depth buffer full; dropping oldest depth.");
+    }
+    recent_depth_.erase(std::find_if(recent_depth_.begin(), recent_depth_.end(), unclaimed));
+  }
+
+  // Answer the oldest queued keypoints without depth, keeping output in order.
+  void dropOldestKeypoints()
+  {
+    dji_serial_bridge::msg::PanelDetectionArray out;
+    out.header = pending_keypoints_.front()->header;
+    out.header.frame_id = output_frame_id_;
+    panel_array_pub_->publish(out);
+    pending_keypoints_.pop_front();
+  }
+
+  static int64_t stampNs(const builtin_interfaces::msg::Time & t)
+  {
+    return static_cast<int64_t>(t.sec) * 1000000000LL + t.nanosec;
+  }
+
   void drainExact()
   {
     if (!exact_stamp_sync_ || input_mode_ != "armor_keypoints") {return;}
@@ -698,13 +729,21 @@ private:
     if (!ready) {return;}
     while (!pending_keypoints_.empty()) {
       const auto & stamp = pending_keypoints_.front()->header.stamp;
-      bool found = false;
+      bool found = false, passed = false;
       {std::lock_guard lk(depth_mutex_);
         for (const auto & depth : recent_depth_) {
           if (depth->header.stamp == stamp) {found = true; break;}
         }
+        // Reliable depth arrives in order, so a later frame means this one never will.
+        passed = latest_depth_stamp_ && stampNs(*latest_depth_stamp_) > stampNs(stamp);}
+      if (!found) {
+        if (!passed) {break;}
+        RCLCPP_WARN_THROTTLE(
+          get_logger(), *get_clock(), 2000,
+          "Exact sync: no depth for a keypoint input; publishing an empty array.");
+        dropOldestKeypoints();
+        continue;
       }
-      if (!found) {break;}
       auto msg = pending_keypoints_.front();
       pending_keypoints_.pop_front();
       publishFrame(msg->header, msg->detections,
@@ -721,11 +760,7 @@ private:
     if (exact_stamp_sync_) {
       if (pending_keypoints_.size() == kDepthHistory) {
         RCLCPP_WARN(get_logger(), "Exact sync keypoint buffer full; dropping oldest input.");
-        dji_serial_bridge::msg::PanelDetectionArray out;
-        out.header = pending_keypoints_.front()->header;
-        out.header.frame_id = output_frame_id_;
-        panel_array_pub_->publish(out);
-        pending_keypoints_.pop_front();
+        dropOldestKeypoints();
       }
       pending_keypoints_.push_back(msg);
       drainExact();
