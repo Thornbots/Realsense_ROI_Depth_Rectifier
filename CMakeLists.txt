@@ -83,6 +83,12 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_stamp_diff rclcpp)
   ament_add_gtest(test_visualizer_sync test/test_visualizer_sync.cpp)
   target_include_directories(test_visualizer_sync PRIVATE src)
+  ament_add_gtest(test_detection_picker_visualizer test/test_detection_picker_visualizer.cpp)
+  ament_target_dependencies(test_detection_picker_visualizer
+    rclcpp sensor_msgs vision_msgs dji_serial_bridge)
+  target_compile_definitions(test_detection_picker_visualizer PRIVATE
+    VISUALIZER_EXECUTABLE="$<TARGET_FILE:detection_picker_visualizer>")
+  add_dependencies(test_detection_picker_visualizer detection_picker_visualizer)
   # Pure OpenCV geometry: no rclcpp, no librealsense.
   ament_add_gtest(test_plate_pose test/test_plate_pose.cpp src/plate_pose.cpp)
   target_include_directories(test_plate_pose PRIVATE src ${OpenCV_INCLUDE_DIRS})

@@ -15,7 +15,6 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -28,10 +27,12 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
 
+#include "detection_label.hpp"
 #include "visualizer_sync.hpp"
 
 namespace
 {
+using roi_depth_query::parseDetectionLabel;
 using Detections = vision_msgs::msg::Detection2DArray;
 using Image = sensor_msgs::msg::Image;
 int round_even(double value) {return static_cast<int>(std::nearbyint(value));}
@@ -47,7 +48,7 @@ std::string number(double value)
 }
 struct Factors
 {
-  int id = -1;
+  int id = -1;  // -1: no supported label; the box path drops it, so never picked
   double confidence = 0, centrality = 0, score = 0;
   bool priority = false, excluded = false, eligible = false;
 };
@@ -73,7 +74,8 @@ public:
     const auto ids =
       declare_parameter<std::vector<int64_t>>("priority_class_ids", {2, 6});
     priority_ids_.insert(ids.begin(), ids.end());
-    blue_ = declare_parameter("is_blue_fallback", true);
+    blue_fallback_ = declare_parameter("is_blue_fallback", true);
+    blue_ = blue_fallback_;
     approximate_ = declare_parameter("use_approx_sync", false);
     slop_ = declare_parameter("sync_slop", 0.05);
     queue_size_ = declare_parameter("queue_size", 10);
@@ -102,13 +104,17 @@ public:
     referee_sub_ = create_subscription<dji_serial_bridge::msg::RefSysStatus>(
         referee, rclcpp::SensorDataQoS(),
       [this](dji_serial_bridge::msg::RefSysStatus::ConstSharedPtr msg) {
-        if (blue_ != msg->is_on_blue_team) {
+        // robot_id 0: no team assigned yet, so the blue bit means nothing.
+        const bool assigned = msg->robot_id != 0;
+        const bool blue = assigned ? msg->is_on_blue_team : blue_fallback_;
+        if (blue_ != blue) {
           RCLCPP_INFO(get_logger(),
-                        "Team colour set to %s (excluding class IDs %s)",
-                        msg->is_on_blue_team ? "BLUE" : "RED",
-                        msg->is_on_blue_team ? "0-3" : "4-7");
+                        "Team colour set to %s from %s (excluding class IDs %s)",
+                        blue ? "BLUE" : "RED",
+                        assigned ? "referee" : "is_blue_fallback",
+                        blue ? "0-3" : "4-7");
         }
-        blue_ = msg->is_on_blue_team;
+        blue_ = blue;
         });
     RCLCPP_INFO(get_logger(),
                 "detection_picker_visualizer ready: %s + %s -> %s, network "
@@ -127,21 +133,7 @@ private:
         continue;
       }
       best = hyp.hypothesis.score;
-      try {
-        std::size_t parsed;
-        const auto id = std::stoll(hyp.hypothesis.class_id, &parsed);
-        if (hyp.hypothesis.class_id.find_first_not_of(" \t\n\r\v\f", parsed) !=
-          std::string::npos ||
-          id < std::numeric_limits<int>::min() ||
-          id > std::numeric_limits<int>::max())
-        {
-          result.id = -1;
-        } else {
-          result.id = static_cast<int>(id);
-        }
-      } catch (const std::exception &) {
-        result.id = -1;
-      }
+      result.id = parseDetectionLabel(hyp.hypothesis.class_id).value_or(-1);
     }
     result.confidence = std::max(best, 0.0);
     result.excluded = blue_ ? result.id >= 0 && result.id <= 3 :
@@ -154,7 +146,8 @@ private:
     result.priority = priority_ids_.count(result.id) != 0;
     result.score = result.confidence + center_weight_ * result.centrality +
       (result.priority ? priority_bonus_ : 0.0);
-    result.eligible = !result.excluded && result.confidence >= min_score_;
+    result.eligible = result.id >= 0 && !result.excluded &&
+      result.confidence >= min_score_;
     return result;
   }
   static void label(
@@ -230,9 +223,7 @@ private:
                     pick ? lw + 1 :
                       info.excluded || !info.eligible ? std::max(lw - 1, 1) :
                                                         lw);
-      const auto name = info.id >= 0 && info.id < 8 ?
-        names[info.id] :
-        "id" + std::to_string(info.id);
+      const std::string name = info.id >= 0 ? names[info.id] : "invalid";
       std::vector<std::string> lines = {
         "#" + std::to_string(i) + " " + name + (pick ? "  <PICK>" : ""),
         "conf " + number(info.confidence) + "  cen " +
@@ -240,6 +231,8 @@ private:
         "score " + number(info.score) + (info.priority ? "  +prio" : "")};
       if (info.excluded) {
         lines.push_back("EXCLUDED: ally");
+      } else if (info.id < 0) {
+        lines.push_back("EXCLUDED: label");
       } else if (!info.eligible) {
         lines.push_back("< min_score " + number(min_score_));
       }
@@ -251,7 +244,7 @@ private:
   }
   int width_, height_, queue_size_;
   double min_score_, center_weight_, priority_bonus_, half_diag_, slop_;
-  bool blue_, approximate_;
+  bool blue_, blue_fallback_, approximate_;
   std::set<int64_t> priority_ids_;
   std::unique_ptr<
     VisualizerSync<Detections::ConstSharedPtr, Image::ConstSharedPtr>>

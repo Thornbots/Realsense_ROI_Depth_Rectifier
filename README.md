@@ -189,7 +189,9 @@ detection_picker_visualizer`. It letterboxes `/color/image_raw` into network
 space, synchronizes it with `/detections_output`, and publishes
 `yolov8_processed_image` with confidence, centrality, priority and team factors.
 It preserves the former picker's pixel-space score; the live selector uses 3D
-grouping, so this is an approximation of that decision. Parameters live in
+grouping, so this is an approximation of that decision. Detections whose label
+the box path would drop are drawn but never picked. While the referee reports
+`robot_id` 0 (unassigned), the team is `is_blue_fallback`. Parameters live in
 [the C++ node](src/detection_picker_visualizer.cpp).
 
 `colcon test --packages-select roi_depth_query` includes the timestamp
