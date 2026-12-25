@@ -28,7 +28,7 @@ add_library(roi_depth_node SHARED
   src/roi_depth_node.cpp src/plate_pose.cpp src/depth_match.cpp)
 target_include_directories(roi_depth_node PRIVATE src)
 ament_target_dependencies(roi_depth_node
-  rclcpp rclcpp_components
+  rclcpp rclcpp_components rcl_interfaces
   sensor_msgs geometry_msgs vision_msgs
   realsense2_camera_msgs cv_bridge dji_serial_bridge)
 target_link_libraries(roi_depth_node

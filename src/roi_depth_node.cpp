@@ -96,6 +96,7 @@
 #include <geometry_msgs/msg/point32.hpp>
 #include <librealsense2/rs.hpp>
 #include <opencv2/opencv.hpp>
+#include <rcl_interfaces/msg/set_parameters_result.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <realsense2_camera_msgs/msg/extrinsics.hpp>
@@ -163,6 +164,16 @@ public:
     yaw_std_floor_ = declare_parameter<double>("normal_yaw_std_floor_rad", 0.03);
     depth_noise_base_m_ = declare_parameter<double>("depth_noise_base_m", 0.03);
     depth_noise_coeff_ = declare_parameter<double>("depth_noise_range_coeff", 0.01);
+    if (!rangeNoiseUsable(
+        kp_px_std_, depth_noise_base_m_, depth_noise_coeff_, min_depth_m_, max_depth_m_))
+    {
+      throw std::invalid_argument(
+              "keypoint_px_std must be positive, and depth_noise_base_m + "
+              "depth_noise_range_coeff * z^2 positive over [min_depth_m, max_depth_m]; all finite");
+    }
+    if (!(yaw_std_floor_ >= 0.0 && yaw_std_floor_ <= M_PI)) {
+      throw std::invalid_argument("normal_yaw_std_floor_rad must be in [0, pi]");
+    }
 
     rclcpp::QoS sensor_qos = rclcpp::SensorDataQoS();
     if (exact_stamp_sync_) {sensor_qos.reliable();}
@@ -191,9 +202,11 @@ public:
         drainExact();
       });
 
-    // Extrinsics arrive via parameter push from extrinsics_relay_node
-    declare_parameter("extrinsics.rotation", std::vector<double>(9, 0.0));
-    declare_parameter("extrinsics.translation", std::vector<double>(3, 0.0));
+    // Extrinsics arrive via parameter push from extrinsics_relay_node. Empty
+    // means not supplied yet; malformed overrides and updates are rejected.
+    extr_param_check_ = add_on_set_parameters_callback(&RoiDepthNode::checkExtrinsics);
+    declare_parameter("extrinsics.rotation", std::vector<double>{});
+    declare_parameter("extrinsics.translation", std::vector<double>{});
 
     extr_param_timer_ = create_wall_timer(
       std::chrono::milliseconds(100),
@@ -201,8 +214,7 @@ public:
         if (extr_ready_) {extr_param_timer_->cancel(); return;}
         auto rot = get_parameter("extrinsics.rotation").as_double_array();
         auto trans = get_parameter("extrinsics.translation").as_double_array();
-        // Non-identity check: at least one diagonal element non-zero
-        if (rot.size() == 9 && (rot[0] != 0.0 || rot[4] != 0.0 || rot[8] != 0.0)) {
+        if (rot.size() == 9 && trans.size() == 3) {
           {std::lock_guard lk(lut_mutex_);
             rs2_extrinsics d2c{};
             for (int i = 0; i < 9; ++i) {d2c.rotation[i] = static_cast<float>(rot[i]);}
@@ -266,6 +278,42 @@ public:
   }
 
 private:
+  static rcl_interfaces::msg::SetParametersResult checkExtrinsics(
+    const std::vector<rclcpp::Parameter> & params)
+  {
+    rcl_interfaces::msg::SetParametersResult result;
+    result.successful = true;
+    for (const auto & p : params) {
+      const bool rotation = p.get_name() == "extrinsics.rotation";
+      if (!rotation && p.get_name() != "extrinsics.translation") {continue;}
+      const auto values = p.as_double_array();
+      const bool finite = std::all_of(
+        values.begin(), values.end(),
+        [](double v) {return std::isfinite(static_cast<float>(v));});
+      const bool zero = std::all_of(
+        values.begin(), values.end(), [](double v) {return v == 0.0;});
+      if (!values.empty() &&
+        (values.size() != (rotation ? 9u : 3u) || !finite || (rotation && zero)))
+      {
+        result.successful = false;
+        result.reason = rotation ?
+          "extrinsics.rotation needs exactly 9 finite values, not all zero" :
+          "extrinsics.translation needs exactly 3 finite values";
+      }
+    }
+    return result;
+  }
+
+  static bool isFinite(const dji_serial_bridge::msg::PanelDetection & p)
+  {
+    const auto finite = [](const auto & v) {
+        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+      };
+    return std::isfinite(p.depth_m) && finite(p.center) &&
+           std::all_of(p.corners.begin(), p.corners.end(), finite) &&
+           (!p.has_normal || (finite(p.normal) && std::isfinite(p.normal_yaw_std)));
+  }
+
   rs2_intrinsics cameraInfoToIntrinsics(const sensor_msgs::msg::CameraInfo & ci)
   {
     rs2_intrinsics intr{};
@@ -283,6 +331,7 @@ private:
   }
 
   rclcpp::TimerBase::SharedPtr extr_param_timer_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr extr_param_check_;
 
   DepthMatcher matcher_;  // guarded by lut_mutex_, as is everything it is built from
   std::mutex lut_mutex_;
@@ -389,15 +438,20 @@ private:
   }
 
   // Mean depth over the inner center_sample_fraction of a colour-space box;
-  // nullopt for an empty clamped ROI or no valid samples.
+  // nullopt for a nonfinite box, an empty clamped ROI or no valid samples.
   std::optional<float> sampleDepth(
     float cx, float cy, double half_w, double half_h, const cv::Mat & D)
   {
+    if (!std::isfinite(cx + cy + half_w + half_h)) {return std::nullopt;}
     double frac = std::clamp(center_sample_fraction_, 0.05, 1.0);
-    int x0 = static_cast<int>(std::round(cx - half_w * frac));
-    int y0 = static_cast<int>(std::round(cy - half_h * frac));
-    int x1 = static_cast<int>(std::round(cx + half_w * frac));
-    int y1 = static_cast<int>(std::round(cy + half_h * frac));
+    // Clamped before the cast: an int cannot hold every finite box edge.
+    const auto edge = [](double v, int size) {
+        return static_cast<int>(std::clamp(std::round(v), -1.0, static_cast<double>(size)));
+      };
+    int x0 = edge(cx - half_w * frac, color_intr_.width);
+    int y0 = edge(cy - half_h * frac, color_intr_.height);
+    int x1 = edge(cx + half_w * frac, color_intr_.width);
+    int y1 = edge(cy + half_h * frac, color_intr_.height);
 
     x0 = std::max(0, x0);
     y0 = std::max(0, y0);
@@ -558,8 +612,8 @@ private:
     return msg;
   }
 
-  // Nearest cached depth frame within depth_max_age_s, as 16UC1; nullptr
-  // when none (logged). The caller publishes an empty frame.
+  // Nearest cached depth frame of the calibrated size within depth_max_age_s,
+  // as 16UC1; nullptr when none (logged). The caller publishes an empty frame.
   cv_bridge::CvImageConstPtr depthFor(const builtin_interfaces::msg::Time & stamp)
   {
     // The depth frame nearest the detection's stamp: pairing with the newest
@@ -567,11 +621,22 @@ private:
     // 2026-09-29). depth_max_age_s_ still gates a stalled depth stream.
     // Stamps are diffed as int64 ns, never via rclcpp::Time: it throws on a
     // negative stamp and a wall-clock step can produce one (stamp_diff.hpp).
+    // Frames from another camera profile stay cached (their CameraInfo may
+    // still be on its way) but are never paired.
+    uint32_t width, height;
+    {std::lock_guard lk(lut_mutex_);
+      width = lut_depth_intr_.width; height = lut_depth_intr_.height;}
     sensor_msgs::msg::Image::ConstSharedPtr depth_msg;
     double age = std::numeric_limits<double>::infinity();
     {
       std::lock_guard lk(depth_mutex_);
       for (const auto & m : recent_depth_) {
+        if (m->width != width || m->height != height) {
+          RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 2000,
+            "Ignoring %ux%u depth: calibration is for %ux%u.", m->width, m->height, width, height);
+          continue;
+        }
         const double d = absStampDiffS(stamp, m->header.stamp);
         if (d < age) {age = d; depth_msg = m;}
       }
@@ -611,7 +676,7 @@ private:
     const std::size_t n = std::min(dets.size(), static_cast<std::size_t>(max_detections_));
     for (std::size_t i = 0; i < n; ++i) {
       auto pd = deproject(dets[i], D);
-      if (!pd) {
+      if (!pd || !isFinite(*pd)) {
         continue;                   // one bad bbox doesn't drop the whole batch
       }
       pd->header.stamp = out.header.stamp;

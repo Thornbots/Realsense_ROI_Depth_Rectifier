@@ -108,6 +108,9 @@ cv::Rect DepthMatcher::searchRegion(const cv::Rect & roi, float min_m, float max
 std::optional<float> DepthMatcher::mean(
   const cv::Rect & roi, const cv::Mat & depth, float scale, float min_m, float max_m)
 {
+  if (depth.type() != CV_16UC1 || depth.cols != depth_.width || depth.rows != depth_.height) {
+    return std::nullopt;
+  }
   const cv::Rect region = searchRegion(roi, std::max(min_m, scale), max_m);
   if (roi.empty() || region.empty()) {return std::nullopt;}
 

@@ -76,6 +76,10 @@ inline double pnpRangeStd(
   return std::sqrt(2.0) * z * z * px_std / (f_px * bar_spacing_m * std::max(cos_view, 0.2));
 }
 
+// Range noise settings fuseRange can weigh over [min_m, max_m]: every sigma
+// is finite, non-negative and far enough from 0 that 1 / sigma^2 is too.
+bool rangeNoiseUsable(double px_std, double base_m, double coeff, double min_m, double max_m);
+
 struct FusedRange
 {
   double z;         // fused optical depth of the plate centre, m

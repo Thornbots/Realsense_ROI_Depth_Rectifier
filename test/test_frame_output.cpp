@@ -15,7 +15,9 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -40,7 +42,8 @@ protected:
     options.parameter_overrides({
       rclcpp::Parameter("input_mode", GetParam() == "exact" ? "armor_keypoints" : GetParam()),
       rclcpp::Parameter("exact_stamp_sync", GetParam() == "exact"),
-      rclcpp::Parameter("extrinsics.rotation", std::vector<double>{1, 0, 0, 0, 1, 0, 0, 0, 1})});
+      rclcpp::Parameter("extrinsics.rotation", std::vector<double>{1, 0, 0, 0, 1, 0, 0, 0, 1}),
+      rclcpp::Parameter("extrinsics.translation", std::vector<double>{0, 0, 0})});
     subject = roi_depth_query::make_roi_depth_node(options);
     peer = std::make_shared<rclcpp::Node>("frame_output_test");
     output = peer->create_subscription<Panels>(
@@ -75,8 +78,8 @@ protected:
       msg.header.stamp.sec = sec;
       if (detection) {
         vision_msgs::msg::Detection2D d;
-        d.bbox.center.position.x = valid_box ? 320 : -1000;
-        d.bbox.center.position.y = 320;
+        d.bbox.center.position.x = valid_box ? box_x : -1000;
+        d.bbox.center.position.y = box_y;
         d.bbox.size_x = d.bbox.size_y = 40;
         vision_msgs::msg::ObjectHypothesisWithPose hypothesis;
         hypothesis.hypothesis.class_id = "3";
@@ -90,8 +93,8 @@ protected:
       msg.header.stamp.sec = sec;
       if (detection) {
         dji_serial_bridge::msg::ArmorKeypoints d;
-        d.center_x = valid_box ? 320 : -1000;
-        d.center_y = 320;
+        d.center_x = valid_box ? box_x : -1000;
+        d.center_y = box_y;
         d.size_x = d.size_y = 40;
         msg.detections.push_back(d);
       }
@@ -111,12 +114,12 @@ protected:
     spin(400ms);
   }
 
-  void send_depth(int sec)
+  void send_depth(int sec, int width = 640, int height = 480)
   {
     sensor_msgs::msg::Image msg;
     msg.header.stamp.sec = sec;
-    msg.width = 640; msg.height = 480;
-    msg.encoding = "16UC1"; msg.step = 1280;
+    msg.width = width; msg.height = height;
+    msg.encoding = "16UC1"; msg.step = 2 * width;
     msg.data.resize(msg.step * msg.height);
     for (size_t i = 0; i < msg.data.size(); i += 2) {
       msg.data[i] = 0xe8; msg.data[i + 1] = 0x03;
@@ -125,6 +128,7 @@ protected:
     spin(100ms);
   }
 
+  double box_x{320}, box_y{320};  // network px
   rclcpp::executors::SingleThreadedExecutor executor;
   rclcpp::Node::SharedPtr subject;
   rclcpp::Node::SharedPtr peer;
@@ -175,6 +179,92 @@ TEST_P(FrameOutput, ExactSyncWaitsAndPreservesOrder)
   ASSERT_EQ(received.size(), 3u);
   EXPECT_EQ(received[2].header.stamp.sec, 3);
   EXPECT_EQ(received[2].detections.size(), 1u);
+}
+
+// Colour pixel (500, 400) lies outside the cached 320x240 depth image.
+TEST_P(FrameOutput, IgnoresDepthOfAnotherSize)
+{
+  box_x = 500; box_y = 480;
+  send_depth(1, 320, 240);
+  calibrate();
+  send(1, true);
+  ASSERT_EQ(received.size(), 1u);
+  EXPECT_EQ(received[0].header.stamp.sec, 1);
+  EXPECT_TRUE(received[0].detections.empty());
+  send_depth(2);  // First compatible frame.
+  send(2, true);
+  ASSERT_EQ(received.size(), 2u);
+  EXPECT_EQ(received[1].header.stamp.sec, 2);
+  ASSERT_EQ(received[1].detections.size(), 1u);
+  EXPECT_NEAR(received[1].detections[0].depth_m, 1.0, 1e-3);
+}
+
+TEST_P(FrameOutput, DropsNonfiniteBoxes)
+{
+  calibrate();
+  send_depth(1);
+  box_x = std::numeric_limits<double>::quiet_NaN();
+  send(1, true);
+  ASSERT_EQ(received.size(), 1u);
+  EXPECT_TRUE(received[0].detections.empty());
+}
+
+namespace
+{
+using Doubles = std::vector<double>;
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+const Doubles kIdentity = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+
+rclcpp::Node::SharedPtr makeNode(const std::vector<rclcpp::Parameter> & overrides)
+{
+  rclcpp::NodeOptions options;
+  options.parameter_overrides(overrides);
+  return roi_depth_query::make_roi_depth_node(options);
+}
+}  // namespace
+
+TEST(Extrinsics, MalformedStartupValuesThrow)
+{
+  for (const Doubles & bad : {Doubles{0, 0}, Doubles{0, 0, kNaN}, Doubles(4, 0.0)}) {
+    EXPECT_ANY_THROW(
+      makeNode({{"extrinsics.rotation", kIdentity}, {"extrinsics.translation", bad}}));
+  }
+  auto nonfinite = kIdentity;
+  nonfinite[4] = kNaN;
+  for (const Doubles & bad : {Doubles(8, 1.0), Doubles(9, 0.0), nonfinite}) {
+    EXPECT_ANY_THROW(
+      makeNode({{"extrinsics.rotation", bad}, {"extrinsics.translation", Doubles{0, 0, 0}}}));
+  }
+  EXPECT_NO_THROW(
+    makeNode({{"extrinsics.rotation", kIdentity}, {"extrinsics.translation", Doubles{0, 0, 0}}}));
+}
+
+TEST(Extrinsics, MalformedUpdateKeepsBothUnset)
+{
+  const auto node = makeNode({});
+  const auto result = node->set_parameters_atomically(
+    {{"extrinsics.rotation", kIdentity}, {"extrinsics.translation", Doubles{0, 0}}});
+  EXPECT_FALSE(result.successful);
+  EXPECT_NE(result.reason.find("exactly 3"), std::string::npos);
+  EXPECT_TRUE(node->get_parameter("extrinsics.rotation").as_double_array().empty());
+  EXPECT_TRUE(
+    node->set_parameters_atomically(
+      {{"extrinsics.rotation", kIdentity},
+        {"extrinsics.translation", Doubles{0.015, 0, 0}}}).successful);
+}
+
+TEST(NoiseSettings, UnusableValuesThrowAtStartup)
+{
+  for (const double bad : {0.0, -1.0, kNaN, std::numeric_limits<double>::infinity()}) {
+    EXPECT_THROW(makeNode({{"keypoint_px_std", bad}}), std::invalid_argument) << bad;
+    EXPECT_THROW(
+      makeNode({{"depth_noise_base_m", bad}, {"depth_noise_range_coeff", 0.0}}),
+      std::invalid_argument) << bad;
+  }
+  EXPECT_THROW(makeNode({{"depth_noise_range_coeff", kNaN}}), std::invalid_argument);
+  EXPECT_THROW(makeNode({{"normal_yaw_std_floor_rad", kNaN}}), std::invalid_argument);
+  EXPECT_NO_THROW(makeNode({{"depth_noise_base_m", 0.0}}));
+  EXPECT_NO_THROW(makeNode({{"depth_noise_range_coeff", 0.0}}));
 }
 
 INSTANTIATE_TEST_SUITE_P(Modes, FrameOutput,

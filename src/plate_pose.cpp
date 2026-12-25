@@ -82,6 +82,14 @@ PlatePose solvePlatePose(
   return out;
 }
 
+bool rangeNoiseUsable(double px_std, double base_m, double coeff, double min_m, double max_m)
+{
+  const auto usable = [](double sigma) {return sigma >= 1e-6 && sigma <= 1e6;};
+  return usable(px_std) && base_m >= 0.0 && coeff >= 0.0 &&
+         usable(depthRangeStd(min_m, base_m, coeff)) &&
+         usable(depthRangeStd(max_m, base_m, coeff));
+}
+
 FusedRange fuseRange(double z_depth, double std_depth, double z_pnp, double std_pnp)
 {
   const double wd = 1.0 / (std_depth * std_depth);

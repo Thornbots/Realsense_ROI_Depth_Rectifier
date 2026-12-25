@@ -203,6 +203,26 @@ TEST(PlatePose, FusionWeights) {
     2.0 * roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0), 1e-12);
 }
 
+TEST(PlatePose, AcceptedNoiseFusesFinite) {
+  using roi_depth_query::rangeNoiseUsable;
+  EXPECT_FALSE(rangeNoiseUsable(0.0, 0.03, 0.01, 0.1, 10.0));
+  EXPECT_FALSE(rangeNoiseUsable(1.0, 0.0, 0.0, 0.1, 10.0));
+  EXPECT_FALSE(rangeNoiseUsable(1.0, NAN, 0.01, 0.1, 10.0));
+  for (double px : {1e-6, 1.0, 1e6}) {
+    for (double base : {0.0, 1e-6, 0.03, 1e5}) {
+      for (double coeff : {0.0, 1e-4, 0.01, 1e3}) {
+        if (!rangeNoiseUsable(px, base, coeff, 0.1, 10.0)) {continue;}
+        for (double z : {0.1, 2.0, 10.0}) {
+          const auto fused = roi_depth_query::fuseRange(
+            z, roi_depth_query::depthRangeStd(z, base, coeff), z,
+            roi_depth_query::pnpRangeStd(z, kF, kGeom.bar_spacing_m, px));
+          EXPECT_NEAR(fused.z, z, 1e-9) << px << ' ' << base << ' ' << coeff;
+        }
+      }
+    }
+  }
+}
+
 TEST(PlatePose, YawStdModel) {
   const cv::Vec3d t(0, 0, 4.0);
   const auto n30 = outward(plateRotation(rad(30), 0.0));
