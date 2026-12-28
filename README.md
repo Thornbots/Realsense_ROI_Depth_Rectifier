@@ -22,8 +22,8 @@ With armor keypoints it also solves each plate's pose and normal.
 publish (depth is a cached resource, matched by stamp within
 `depth_max_age_s`), so output rate/stamps track the detector 1:1 and a
 stalled depth stream can't pair with a fresh detection. There is no
-picking step here. Every detection with valid depth goes out in the
-array. `thornbots_pkg`'s `target_selector` (downstream, post-depth) does
+picking step here. Every detection with valid depth or a solved plate pose
+goes out in the array. `thornbots_pkg`'s `target_selector` (downstream, post-depth) does
 team filtering, 3D robot grouping, and the per-frame panel pick, then
 republishes the winner as a singular `PanelDetection` on
 `/cv/panel_detection`.
@@ -40,7 +40,7 @@ error and exits 1.
 
 | Topic | Type | Description |
 |---|---|---|
-| `/cv/panel_detections` | `dji_serial_bridge/msg/PanelDetectionArray` | One entry per detection with valid depth: 4 corners + center in the camera body frame (metres), depth, confidence, class_id, and the plate normal when `has_normal` |
+| `/cv/panel_detections` | `dji_serial_bridge/msg/PanelDetectionArray` | One entry per detection with valid depth or a solved plate pose: 4 corners + center in the camera body frame (metres), depth, confidence, class_id, and the plate normal when `has_normal` |
 
 Each driving input publishes exactly one array, including an empty array when no
 detections survive or calibration or depth is missing or stale. Depth frames
@@ -101,7 +101,8 @@ confidences all reach `keypoint_min_confidence` is solved as a plate:
 A solve that throws, lands behind the camera, has its normal facing away
 or exceeds `max_reproj_err_px` falls back to the box path with
 `has_normal` false; so do low-confidence keypoints and `has_keypoints`
-false. The detection is never dropped for a bad solve.
+false. A bad solve alone never drops the detection; the
+box path still needs valid depth.
 
 **Flip ambiguity.** A small plane under perspective has two poses that
 reproject almost equally, mirrored about the line of sight. With 1 px
@@ -192,8 +193,8 @@ Startup fails on a zero, negative or nonfinite `keypoint_px_std` or depth σ
 (one of the two depth terms may be 0), a yaw floor outside 0–π, or malformed
 extrinsics. Malformed runtime extrinsics are rejected.
 
-The two plate values come from the new dot-matrix panel's CAD, which
-doesn't exist yet; [context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits).
+The two plate values are placeholders until the new dot-matrix panel's CAD
+exists; [context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits).
 `roi_depth_launch.py` loads `config/armor_geometry.yaml`; any other launch
 running this node in keypoint mode must load it too.
 

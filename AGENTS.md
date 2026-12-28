@@ -19,4 +19,4 @@ and [architecture](README.md#architecture) before changing behavior.
 
 ## Open
 
-Robot acceptance remains in the [ROADMAP](../docs/ROADMAP.md#later-needs-a-robot).
+Robot acceptance remains in [ROBOT_TESTS](../docs/ROBOT_TESTS.md#lidar-and-camera).
