@@ -95,14 +95,16 @@ double normalYawStd(
   const cv::Vec3d & t_optical, const cv::Vec3d & n_optical, const PlateGeometry & g,
   double f_px, double px_std, double floor_rad);
 
-// Reported normal yaw 1-sigma: the pixel-noise model at the chosen solution.
+// Reported normal yaw 1-sigma: largest PnP yaw std (accounting for range
+// coupling through bar height) over the 1-sigma angle interval consistent with
+// the pose, so noise tilting a head-on reading cannot shrink its std.
 double plateYawStd(
   const PlatePose & pose, const PlateGeometry & g, double f_px, double px_std,
   double floor_rad);
 
 // Unresolved flip: the other IPPE solution also fits within max_reproj_err_px
-// and its yaw differs by more than 2 sigma. Callers then withhold the normal
-// (a widened sigma would let a flipped yaw pass the tracker's gate).
+// and its yaw differs by more than 2 local sigma (normalYawStd, not the
+// widened plateYawStd). Callers then withhold the normal.
 bool plateYawAmbiguous(
   const PlatePose & pose, const PlateGeometry & g, double f_px, double px_std,
   double floor_rad, double max_reproj_err_px);

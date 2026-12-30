@@ -92,11 +92,13 @@ confidences all reach `keypoint_min_confidence` is solved as a plate:
 4. `normal` = outward plate normal (toward the camera), converted to the
    [body frame](#coordinate-convention); `corners` = the model points under
    the fused pose; `center` = the fused plate centre.
-5. `normal_yaw_std` is a pixel-noise model (bar-length perspective plus
-   width foreshortening, floored at `normal_yaw_std_floor_rad`). When the
-   other IPPE solution also reprojects within `max_reproj_err_px` and its
-   yaw differs by more than 2σ, the flip is unresolved: position is kept
-   and `has_normal` is false.
+5. `normal_yaw_std` takes the largest 1σ yaw std over the 1σ interval
+   around the measured angle (combining bar-length perspective with width/height
+   foreshortening, floored at `normal_yaw_std_floor_rad`), so noise tilting a
+   head-on reading cannot shrink its reported std. When the other IPPE solution
+   also reprojects within `max_reproj_err_px` and its yaw differs by more than
+   2 local σ (`normalYawStd`), the flip is unresolved: position is kept and
+   `has_normal` is false.
 
 A solve that throws, lands behind the camera, has its normal facing away
 or exceeds `max_reproj_err_px` falls back to the box path with

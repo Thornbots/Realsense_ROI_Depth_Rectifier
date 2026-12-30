@@ -97,22 +97,42 @@ FusedRange fuseRange(double z_depth, double std_depth, double z_pnp, double std_
   return {(wd * z_depth + wp * z_pnp) / (wd + wp), std::sqrt(1.0 / (wd + wp)), wd / (wd + wp)};
 }
 
-double normalYawStd(
-  const cv::Vec3d & t_optical, const cv::Vec3d & n_optical, const PlateGeometry & g,
-  double f_px, double px_std, double floor_rad)
+namespace
+{
+double pnpYawStdAt(
+  double theta, double z, const PlateGeometry & g, double f_px, double px_std,
+  bool couple_height)
+{
+  const double W = g.bar_spacing_m, H = g.bar_length_m;
+  if (z <= 0.0 || f_px <= 0.0 || px_std <= 0.0 || W <= 0.0 || H <= 0.0) {return M_PI;}
+  // d(bar length difference)/dtheta, var 4 sigma^2; d(width)/dtheta, var sigma^2.
+  const double d_persp = f_px * H * W * std::cos(theta) / (z * z);
+  double d_width = f_px * W * std::sin(theta) / z;
+  if (couple_height) {
+    // PnP gets cos(theta) from width/height, so bar-height noise scales width variance.
+    d_width /= std::hypot(1.0, W * std::cos(theta) / H);
+  }
+  const double s2 = px_std * px_std;
+  const double info = d_persp * d_persp / (4.0 * s2) + d_width * d_width / s2;
+  return info > 0.0 ? std::min(M_PI, 1.0 / std::sqrt(info)) : M_PI;
+}
+
+double relativeYawAbs(const cv::Vec3d & t_optical, const cv::Vec3d & n_optical)
 {
   // theta: plate yaw relative to the line of sight, in the body horizontal plane.
   const cv::Vec3d ray = opticalToBody(t_optical);
   const cv::Vec3d n = opticalToBody(n_optical);
-  const double theta = std::atan2(n[1], n[0]) - std::atan2(-ray[1], -ray[0]);
-  const double z = cv::norm(t_optical);
-  const double W = g.bar_spacing_m, H = g.bar_length_m;
-  // d(bar length difference)/dtheta, var 4 sigma^2; d(width)/dtheta, var sigma^2.
-  const double d_persp = f_px * H * W * std::cos(theta) / (z * z);
-  const double d_width = f_px * W * std::sin(theta) / z;
-  const double s2 = px_std * px_std;
-  const double info = d_persp * d_persp / (4.0 * s2) + d_width * d_width / s2;
-  const double sd = info > 0.0 ? 1.0 / std::sqrt(info) : M_PI;
+  const double raw = std::atan2(n[1], n[0]) - std::atan2(-ray[1], -ray[0]);
+  return std::abs(std::atan2(std::sin(raw), std::cos(raw)));
+}
+}  // namespace
+
+double normalYawStd(
+  const cv::Vec3d & t_optical, const cv::Vec3d & n_optical, const PlateGeometry & g,
+  double f_px, double px_std, double floor_rad)
+{
+  const double th = relativeYawAbs(t_optical, n_optical);
+  const double sd = pnpYawStdAt(th, cv::norm(t_optical), g, f_px, px_std, false);
   return std::clamp(sd, floor_rad, M_PI);
 }
 
@@ -120,7 +140,17 @@ double plateYawStd(
   const PlatePose & pose, const PlateGeometry & g, double f_px, double px_std,
   double floor_rad)
 {
-  return normalYawStd(pose.t, pose.outwardNormalOptical(), g, f_px, px_std, floor_rad);
+  const double z = cv::norm(pose.t);
+  const double th = relativeYawAbs(pose.t, pose.outwardNormalOptical());
+  const double s0 = pnpYawStdAt(th, z, g, f_px, px_std, true);
+  // Largest std over [th - s0, th + s0] so noise tilting a head-on reading
+  // away from zero cannot shrink its reported uncertainty.
+  const double lo = std::max(0.0, th - s0);
+  const double hi = std::min(M_PI, th + s0);
+  const double worst = std::max(
+    pnpYawStdAt(lo, z, g, f_px, px_std, true),
+    pnpYawStdAt(hi, z, g, f_px, px_std, true));
+  return std::clamp(worst, floor_rad, M_PI);
 }
 
 bool plateYawAmbiguous(
@@ -131,8 +161,10 @@ bool plateYawAmbiguous(
   const cv::Vec3d a = opticalToBody(pose.alt_normal_optical);
   const cv::Vec3d b = opticalToBody(pose.outwardNormalOptical());
   const double gap = std::atan2(a[1], a[0]) - std::atan2(b[1], b[0]);
+  // Compare against the local point std so widening plateYawStd near head-on
+  // never hides an unresolved flip between the two IPPE solutions.
   return std::abs(std::atan2(std::sin(gap), std::cos(gap))) >
-         2.0 * plateYawStd(pose, g, f_px, px_std, floor_rad);
+         2.0 * normalYawStd(pose.t, pose.outwardNormalOptical(), g, f_px, px_std, floor_rad);
 }
 
 }  // namespace roi_depth_query

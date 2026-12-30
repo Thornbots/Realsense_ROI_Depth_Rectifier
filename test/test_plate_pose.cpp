@@ -234,6 +234,104 @@ TEST(PlatePose, YawStdModel) {
   EXPECT_DOUBLE_EQ(roi_depth_query::normalYawStd(t, n30, kGeom, kF, 1.0, 0.5), 0.5);
 }
 
+TEST(PlatePose, HeadOnNoiseCannotShrinkYawStdOrHideFlips) {
+  // A noise-tilted reading near head-on (0.14 rad at 3 m) must stay above the
+  // tracker's 0.30 rad single-panel fallback threshold instead of looking sharp.
+  const double f_sim = 698.4;
+  const PlateGeometry g_sim{0.1258, 0.060};
+  roi_depth_query::PlatePose tilted;
+  tilted.ok = true;
+  tilted.t = cv::Vec3d(0.0, 0.0, 3.0);
+  tilted.R = plateRotation(0.14, rad(15));
+  tilted.alt_reproj_err_px = 0.2;
+  tilted.alt_normal_optical = outward(plateRotation(-0.14, rad(15)));
+  EXPECT_GT(roi_depth_query::plateYawStd(tilted, g_sim, f_sim, 1.0, 0.03), 0.30);
+
+  // Widening plateYawStd must not cause plateYawAmbiguous to accept a flip.
+  roi_depth_query::PlatePose flipped = tilted;
+  flipped.R = plateRotation(0.30, rad(15));
+  flipped.alt_normal_optical = outward(plateRotation(-0.30, rad(15)));
+  EXPECT_TRUE(roi_depth_query::plateYawAmbiguous(flipped, g_sim, f_sim, 1.0, 0.03, kGate));
+
+  // Head-on Monte Carlo at 3 m: published normals must not pass < 0.30 rad.
+  std::mt19937 rng(7);
+  std::normal_distribution<double> noise(0.0, 1.0);
+  const cv::Matx33d K_sim(f_sim, 0, 480, 0, f_sim, 270, 0, 0, 1);
+  const cv::Matx33d R0 = plateRotation(0.0, rad(15));
+  const auto model = roi_depth_query::plateModelPoints(g_sim);
+  std::array<cv::Point2d, 4> clean;
+  for (int i = 0; i < 4; ++i) {
+    const cv::Vec3d p = R0 * cv::Vec3d(model[i].x, model[i].y, model[i].z) + tilted.t;
+    clean[i] = {f_sim * p[0] / p[2] + 480.0, f_sim * p[1] / p[2] + 270.0};
+  }
+  int pub = 0, under_gate = 0;
+  for (int k = 0; k < 500; ++k) {
+    auto px = clean;
+    for (auto & p : px) {
+      p.x += noise(rng); p.y += noise(rng);
+    }
+    const auto pose = roi_depth_query::solvePlatePose(px, g_sim, K_sim, kNoDist, kGate);
+    if (!pose.ok || roi_depth_query::plateYawAmbiguous(pose, g_sim, f_sim, 1.0, 0.03, kGate)) {
+      continue;
+    }
+    ++pub;
+    if (roi_depth_query::plateYawStd(pose, g_sim, f_sim, 1.0, 0.03) < 0.30) {++under_gate;}
+  }
+  EXPECT_GT(pub, 150);
+  EXPECT_EQ(under_gate, 0);
+}
+
+TEST(PlatePose, AngledNormalsStayUsefulAndCalibrated) {
+  // Across 0..60 deg at 1, 3, 5 m, oracle RMS error / mean reported std <= 1,
+  // and clearly angled plates at close/mid range stay below 0.30 rad.
+  const double f_sim = 698.4;
+  const PlateGeometry g_sim{0.1258, 0.060};
+  const cv::Matx33d K_sim(f_sim, 0, 480, 0, f_sim, 270, 0, 0, 1);
+  const auto model = roi_depth_query::plateModelPoints(g_sim);
+  for (double range : {1.0, 3.0, 5.0}) {
+    for (double ang_deg : {0.0, 20.0, 45.0, 60.0}) {
+      std::mt19937 rng(42);
+      std::normal_distribution<double> noise(0.0, 1.0);
+      const cv::Vec3d t(0.0, 0.0, range);
+      const cv::Matx33d R = plateRotation(rad(ang_deg), rad(15));
+      const double true_yaw = bodyYaw(outward(R));
+      std::array<cv::Point2d, 4> clean;
+      for (int i = 0; i < 4; ++i) {
+        const cv::Vec3d p = R * cv::Vec3d(model[i].x, model[i].y, model[i].z) + t;
+        clean[i] = {f_sim * p[0] / p[2] + 480.0, f_sim * p[1] / p[2] + 270.0};
+      }
+      double sq_err = 0.0, sum_std = 0.0;
+      int ok = 0;
+      for (int k = 0; k < 400; ++k) {
+        auto px = clean;
+        for (auto & p : px) {
+          p.x += noise(rng); p.y += noise(rng);
+        }
+        auto pose = roi_depth_query::solvePlatePose(px, g_sim, K_sim, kNoDist, kGate);
+        if (!pose.ok) {continue;}
+        const double e1 = std::abs(wrap(bodyYaw(pose.outwardNormalOptical()) - true_yaw));
+        const double e2 = std::abs(wrap(bodyYaw(pose.alt_normal_optical) - true_yaw));
+        sq_err += std::min(e1, e2) * std::min(e1, e2);
+        // Evaluate plateYawStd on the non-flipped normal so error matches pose.
+        if (e2 < e1) {
+          pose.R(0, 2) = -pose.alt_normal_optical[0];
+          pose.R(1, 2) = -pose.alt_normal_optical[1];
+          pose.R(2, 2) = -pose.alt_normal_optical[2];
+        }
+        sum_std += roi_depth_query::plateYawStd(pose, g_sim, f_sim, 1.0, 0.03);
+        ++ok;
+      }
+      ASSERT_GT(ok, 380);
+      const double rms_err = std::sqrt(sq_err / ok);
+      const double mean_std = sum_std / ok;
+      EXPECT_LE(rms_err / mean_std, 1.0) << range << "m " << ang_deg << "deg";
+      if ((range == 1.0 && ang_deg >= 20.0) || (range == 3.0 && ang_deg >= 45.0)) {
+        EXPECT_LT(mean_std, 0.30) << range << "m " << ang_deg << "deg";
+      }
+    }
+  }
+}
+
 TEST(PlatePose, DegenerateRejected) {
   const cv::Vec3d t(0.0, 0.0, 3.0);
   const cv::Matx33d R = plateRotation(rad(20), rad(15));
