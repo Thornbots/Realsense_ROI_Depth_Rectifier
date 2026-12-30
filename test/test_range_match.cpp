@@ -12,9 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Both input modes against a rendered plate in front of a wall, for several
-// camera extrinsics: the published range must be the plate's.
-
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -52,8 +49,6 @@ struct Scene
 const std::vector<double> kIdentity = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 const std::vector<double> kQuarterTurn = {0, 1, 0, -1, 0, 0, 0, 0, 1};
 
-// Depth image of a square plate at colour pixel (kU, kV) before a wall, both
-// planes of constant colour-frame depth.
 sensor_msgs::msg::Image render(const Scene & s)
 {
   sensor_msgs::msg::Image msg;
@@ -126,7 +121,7 @@ TEST_P(RangeMatch, PublishesPlateRange)
   spin(400ms);
 
   const double w = kF * kPlate / s.plate_m, h = kF * kBar / s.plate_m;
-  const double net_v = kV + 80.0;  // 640x480 letterboxed into 640x640
+  const double net_v = kV + 80.0;  // letterbox padding
   if (s.mode == "detections") {
     vision_msgs::msg::Detection2DArray msg;
     msg.header.stamp.sec = 1;
@@ -174,8 +169,7 @@ INSTANTIATE_TEST_SUITE_P(Box, RangeMatch, ::testing::Values(
     Scene{"detections", 5.0, 8.0, kIdentity, kZero},
     Scene{"detections", 1.0, 8.0, kQuarterTurn, kBaseline},
     Scene{"detections", 5.0, 8.0, kQuarterTurn, kBaseline}));
-// The 6.5 m wall is inside the 3 sigma gate at 5 m, so sampling it would pull
-// the fused range; the 8 m wall is outside it.
+// At 5 m a 6.5 m wall is inside the 3 sigma gate, so sampling it would pull the range.
 INSTANTIATE_TEST_SUITE_P(Keypoints, RangeMatch, ::testing::Values(
     Scene{"armor_keypoints", 1.0, 8.0, kIdentity, kBaseline},
     Scene{"armor_keypoints", 5.0, 6.5, kIdentity, kBaseline},

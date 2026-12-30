@@ -24,10 +24,8 @@ namespace roi_depth_query
 {
 namespace
 {
-// Work bounds per box: larger regions are subsampled, never truncated.
 constexpr int kMaxCandidateCols = 256, kMaxCandidateRows = 64, kMaxCells = 64;
-// A point this much farther than the nearest one in its cell is hidden from
-// the colour camera. Must exceed stereo noise (about 2% at 5 m).
+// Must exceed stereo noise (about 2% at 5 m).
 constexpr float kOcclusionRatio = 1.1f;
 
 int strideFor(int size, int limit) {return (size + limit - 1) / limit;}
@@ -67,10 +65,9 @@ void DepthMatcher::configure(
   }
 }
 
-// Depth-image bounds of the roi's view frustum between min_m and max_m.
 cv::Rect DepthMatcher::searchRegion(const cv::Rect & roi, float min_m, float max_m) const
 {
-  constexpr float kMargin = 2.0f;  // depth px: footprint and lens curvature
+  constexpr float kMargin = 2.0f;  // depth px
   float lo[2] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
   float hi[2] = {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
   const float * origin = color_to_depth_.translation;
@@ -82,7 +79,7 @@ cv::Rect DepthMatcher::searchRegion(const cv::Rect & roi, float min_m, float max
     rs2_deproject_pixel_to_point(ray, &color_, px, 1.0f);
     rs2_transform_point_to_point(far_end, &color_to_depth_, ray);
     const float dz = far_end[2] - origin[2];
-    if (dz <= 0.0f) {return {};}  // The cameras do not face the same way.
+    if (dz <= 0.0f) {return {};}
     for (const float z : {min_m, max_m}) {
       const float s = std::max((z - origin[2]) / dz, 1e-3f);
       float p[3], uv[2];
@@ -119,7 +116,6 @@ std::optional<float> DepthMatcher::mean(
   const int cell_x = strideFor(roi.width, kMaxCells), cell_y = strideFor(roi.height, kMaxCells);
   const int cols = roi.width / cell_x, rows = roi.height / cell_y;
   const float x0 = roi.x + 0.5f * (cell_x - 1), y0 = roi.y + 0.5f * (cell_y - 1);
-  // Half the colour-pixel footprint of one candidate; the slack closes seams.
   const float half = 0.05f + 0.5f * std::max(step_x, step_y) *
     std::max(color_.fx, color_.fy) / std::min(depth_.fx, depth_.fy);
 

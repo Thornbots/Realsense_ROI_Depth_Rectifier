@@ -24,7 +24,6 @@
   <depend>dji_serial_bridge</depend>
   <depend>librealsense2</depend>
 
-  <!-- librealsense2 is a system dependency installed by the realsense2_camera package -->
   <exec_depend>realsense2_camera</exec_depend>
 
   <depend>libopencv-dev</depend>

@@ -67,8 +67,6 @@ TEST(InvertExtrinsics, GeneralRotationAndIdentityControl)
   expectRoundTrip({{1, 0, 0, 0, 1, 0, 0, 0, 1}, {0.015f, -0.002f, 0.004f}});
 }
 
-// A near plate hides background that only the depth camera sees. The coarser
-// depth image must not leave gaps for that background to show through.
 TEST(DepthMatcher, DropsBackgroundHiddenByNearPlate)
 {
   const auto depth_k = camera(640, 480, 380.0f), color_k = camera(960, 540, 700.0f);
@@ -85,7 +83,6 @@ TEST(DepthMatcher, DropsBackgroundHiddenByNearPlate)
   const auto z = matcher.mean({476, 262, 9, 17}, depth, 0.001f, 0.1f, 10.0f);
   ASSERT_TRUE(z);
   EXPECT_NEAR(*z, plate, 1e-4);
-  // Beside the plate the wall itself is visible.
   EXPECT_NEAR(*matcher.mean({600, 262, 9, 17}, depth, 0.001f, 0.1f, 10.0f), wall, 1e-3);
 }
 
@@ -94,7 +91,6 @@ TEST(DepthMatcher, SubsampledFullImageAndNoDepth)
   const auto k = camera(640, 480, 600.0f);
   DepthMatcher matcher;
   matcher.configure(k, k, {{1, 0, 0, 0, 1, 0, 0, 0, 1}, {0, 0, 0}});
-  // Left half 2 m, right half 4 m: even subsampling keeps the mean near 3 m.
   cv::Mat depth(480, 640, CV_16UC1, cv::Scalar(2000));
   depth.colRange(320, 640).setTo(4000);
   const auto z = matcher.mean({0, 0, 640, 480}, depth, 0.001f, 0.1f, 10.0f);
@@ -102,7 +98,6 @@ TEST(DepthMatcher, SubsampledFullImageAndNoDepth)
   EXPECT_NEAR(*z, 3.0, 0.05);
   depth.setTo(0);
   EXPECT_FALSE(matcher.mean({300, 200, 20, 20}, depth, 0.001f, 0.1f, 10.0f));
-  // An image of another size is refused, not read out of bounds.
   const cv::Mat small(240, 320, CV_16UC1, cv::Scalar(2000));
   EXPECT_FALSE(matcher.mean({490, 390, 20, 20}, small, 0.001f, 0.1f, 10.0f));
 }

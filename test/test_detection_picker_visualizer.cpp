@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Drives the built overlay and reads the box colours it draws.
-
 #include <gtest/gtest.h>
 #include <signal.h>
 #include <spawn.h>
@@ -43,12 +41,12 @@ using Color = std::array<int, 3>;
 const Color kPick = {0, 255, 0}, kAlly = {255, 60, 60}, kIneligible = {160, 160, 160};
 // Small frames: a full-size one can lose fragments on its way to a best-effort reader.
 constexpr int kSize = 160, kBoxY = 120, kBox = 20;
-constexpr int kCentre = 80, kSide = 25;  // box centre x
+constexpr int kCentre = 80, kSide = 25;
 
 struct Box
 {
   int x;
-  std::string label;  // "none": no hypotheses
+  std::string label;
   double score;
 };
 
@@ -121,7 +119,7 @@ protected:
     RefSysStatus msg;
     msg.robot_id = robot_id;
     msg.is_on_blue_team = blue;
-    for (int i = 0; i < 5; ++i) {  // Resent, as the MCB does at 10 Hz.
+    for (int i = 0; i < 5; ++i) {
       referee->publish(msg);
       spinFor(20ms);
     }
@@ -161,7 +159,6 @@ protected:
     images->publish(image);
   }
 
-  // Colour of the bottom edge of the box centred at x.
   Color edge(int x) const
   {
     if (!drawn) {return {};}
@@ -197,15 +194,15 @@ TEST_F(Overlay, UnassignedRefereeKeepsFallbackTeam)
   sendReferee(0, false);
   draw(red);
   EXPECT_EQ(edge(kCentre), kPick);
-  sendReferee(3, false);  // Confirmed red.
+  sendReferee(3, false);
   draw(red);
   EXPECT_EQ(edge(kCentre), kAlly);
   draw(blue);
   EXPECT_EQ(edge(kCentre), kPick);
-  sendReferee(0, false);  // Unassigned again: back to the fallback.
+  sendReferee(0, false);
   draw(red);
   EXPECT_EQ(edge(kCentre), kPick);
-  sendReferee(3, true);  // Confirmed blue.
+  sendReferee(3, true);
   draw(blue);
   EXPECT_EQ(edge(kCentre), kAlly);
 }

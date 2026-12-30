@@ -1,64 +1,64 @@
 # Realsense ROI Depth Rectifier
 
-Computes the depth **and bearing angles** for YOLO-style detections
-using an Intel RealSense camera, without running `rs2::align` on the full frame.
-With armor keypoints it also solves each plate's pose and normal.
+Turns YOLO detections into 3D armor panels with an Intel RealSense, without running
+`rs2::align` on the full frame. With armor keypoints it also solves each plate's pose
+and normal. The ROS package is `roi_depth_query`. Detection belongs to
+[realsense-yolov8-nitros-bridge](../realsense-yolov8-nitros-bridge/README.md),
+selection and tracking to [thornbots_pkg](../thornbots_pkg/README.md#nodes).
+
+## Launch
+
+On the robot, use the
+[two-terminal recipe](../realsense-yolov8-nitros-bridge/README.md#full-robot-pipeline).
+Never run it beside the standalone launch below: both open the camera.
+
+```bash
+colcon build --packages-select roi_depth_query && source install/setup.bash
+colcon test --packages-select roi_depth_query
+
+# Standalone: camera + roi_depth_node, feed /detections_output yourself
+ros2 launch roi_depth_query roi_depth_launch.py
+
+# Bench overlay on /yolov8_processed_image, from /color/image_raw and /detections_output
+ros2 run roi_depth_query detection_picker_visualizer
+```
+
+The overlay scores boxes in pixel space, so it only approximates the live selector,
+which groups panels in 3D.
 
 ## Architecture
 
 ```
-/detections_output (Detection2DArray)       input_mode: detections (default)
-  or /cv/armor_keypoints (ArmorKeypointsArray)  input_mode: armor_keypoints
-        │   network space, ALL detections
+/detections_output (Detection2DArray)           input_mode: detections (default)
+/cv/armor_keypoints (ArmorKeypointsArray)       input_mode: armor_keypoints
+        │   network pixels, every detection
         ▼
-  roi_depth_node   ← maps bbox/keypoints network->color, matches depth
-                      pixels to the bbox, deprojects bbox centre + 4 corners, or solves the
-                      plate pose from keypoints, per detection
-        │
-        └──▶  /cv/panel_detections  (dji_serial_bridge/msg/PanelDetectionArray)
+  roi_depth_node  ──▶  /cv/panel_detections  (dji_serial_bridge/msg/PanelDetectionArray)
+        ▲
+  extrinsics_relay_node: one-shot, /extrinsics/depth_to_color → parameters
 ```
 
-`roi_depth_node` is the driving node: the input array triggers each
-publish (depth is a cached resource, matched by stamp within
-`depth_max_age_s`), so output rate/stamps track the detector 1:1 and a
-stalled depth stream can't pair with a fresh detection. There is no
-picking step here. Every detection with valid depth or a solved plate pose
-goes out in the array. `thornbots_pkg`'s `target_selector` (downstream, post-depth) does
-team filtering, 3D robot grouping, and the per-frame panel pick, then
-republishes the winner as a singular `PanelDetection` on
-`/cv/panel_detection`.
-
-`extrinsics_relay_node` is a one-shot helper that forwards the
-`/extrinsics/depth_to_color` topic into `roi_depth_node`'s parameter server
-so the LUT can be built. It sets rotation and translation atomically and
-retries every 1–8 s until `roi_depth_node` answers. It exits 0 only once both
-are accepted, or if interrupted; a rejection, or no answer within
-`forward_timeout_s` (default 300) of the sample arriving, is logged as an
-error and exits 1.
+The detector input triggers each publish; depth is only cached and matched by stamp.
+`extrinsics_relay_node` retries until `roi_depth_node` accepts both values, then exits
+0. A rejection, or no answer within `forward_timeout_s`, logs an error and exits 1.
 
 ## Published topic
 
-| Topic | Type | Description |
-|---|---|---|
-| `/cv/panel_detections` | `dji_serial_bridge/msg/PanelDetectionArray` | One entry per detection with valid depth or a solved plate pose: 4 corners + center in the camera body frame (metres), depth, confidence, class_id, and the plate normal when `has_normal` |
+`/cv/panel_detections` has one entry per detection with valid depth or a solved plate
+pose. Fields: [`PanelDetection.msg`](../ros2_dji_serial_bridge/msg/PanelDetection.msg).
 
-Each driving input publishes exactly one array, including an empty array when no
-detections survive or calibration or depth is missing or stale. Depth frames
-whose size differs from the active depth `camera_info` count as missing. With
-`exact_stamp_sync`, keypoint inputs wait in order for calibration and identical-stamp
-depth. This mode requires reliable depth and camera-info publishers. Once calibrated, an input whose
-depth is missing is dropped as soon as a later-stamped depth frame arrives. The keypoint queue holds
-eight inputs; the depth queue holds eight frames plus any that queued inputs still need. Overflow
-drops the oldest with a warning. Every dropped keypoint input publishes an empty array, in order.
-
-`header.frame_id` comes from the `output_frame_id` parameter (default
-`camera`, matching the URDF's camera link). `header.stamp` matches the
-driving input stamp, not the depth image's. Corner order is TL, TR, BR, BL.
-Box path (`has_normal` false): bbox corners and centre at the single
-sampled depth, a fronto-parallel planar panel; bbox rotation (`theta`)
-isn't applied, since upstream boxes are axis-aligned. Pose path
-(`has_normal` true): corners are the light-bar ends of the
-[solved plate](#keypoint-plate-pose).
+- Every input publishes exactly one array. It is empty when nothing survives, or when
+  calibration or depth is missing, stale or of another size than `camera_info`.
+- `header.stamp` is the driving input's, not the depth image's. `header.frame_id` is
+  `output_frame_id`, the URDF's `camera` link and not a realsense-ros optical frame.
+- Box path (`has_normal` false): box corners and centre at one sampled depth, as a
+  fronto-parallel panel. Box rotation is ignored.
+- Pose path (`has_normal` true): corners are the light-bar ends of the
+  [solved plate](#keypoint-plate-pose).
+- `exact_stamp_sync` (used by sim) makes keypoint inputs wait, in order, for
+  calibration and identical-stamp depth. It needs reliable depth and camera-info
+  publishers. An input is answered with an empty array once later depth arrives or
+  its eight-entry queue overflows.
 
 ### Coordinate convention
 
@@ -67,8 +67,7 @@ body axes (X forward, Y left, Z up), not its optical axes (X right, Y down,
 Z forward): body = (opt.z, −opt.x, −opt.y), `opticalToBody` in
 [`plate_pose.hpp`](src/plate_pose.hpp). Both paths deproject or solve in
 optical with the live colour `camera_info`, then convert. A plate facing
-the camera has normal ≈ (−1, 0, 0). `output_frame_id` names the URDF
-`camera` link, not realsense-ros's optical frames.
+the camera has normal ≈ (−1, 0, 0).
 
 ### Keypoint plate pose
 
@@ -104,41 +103,22 @@ or exceeds `max_reproj_err_px` falls back to the box path with
 false. A bad solve alone never drops the detection; the
 box path still needs valid depth.
 
-**Flip ambiguity.** A small plane under perspective has two poses that
-reproject almost equally, mirrored about the line of sight. With 1 px
-keypoint noise on the placeholder 135×55 mm plate (f = 615 px, 15° cant,
-`test_plate_pose`, 2000 trials), the lower-error pick is the wrong one
-40–50% of the time at every range:
-
-| Range | Yaw 0°: median yaw err | Yaw 30°: median | 30°, right solution picked | PnP range σ |
-|---|---|---|---|---|
-| 2 m | 13° | 11° | 5° | 0.07–0.09 m |
-| 4 m | 18° | 20° | 8° | 0.25–0.34 m |
-| 6 m | 24° | 26° | 11° | 0.53–0.68 m |
-
-Withholding unresolved flips keeps them out of the tracker; widening σ
-instead would let a flipped yaw pass its gate. `test_plate_pose` prints the
-fraction of normals still published. Resolving the flip needs a prior this
-node lacks, such as the 15° cant against gravity.
+**Flip ambiguity.** A small plane under perspective has two poses that reproject
+almost equally, mirrored about the line of sight. With 1 px keypoint noise the
+lower-error pick is wrong 40–50% of the time at every range, so an unresolved flip is
+withheld. Don't widen σ instead: a flipped yaw would then pass the tracker's gate.
+Resolving it needs a prior this node lacks, such as the 15° cant against gravity.
+`test_plate_pose` prints the error table.
 
 ### Network space to colour space
 
-The DNN image encoder letterboxes the colour image into the network input:
-one scale for both axes, then zero padding split evenly. For 640x480 into
-640x640 the scale is 1 and there are 80 black rows above and below the
-picture. Isaac ROS 3.2 (`ResizeNode` with `keep_aspect_ratio`, the
-`dnn_image_encoder.launch.py` default) and 4.6 (`DnnImageEncoderNode`)
-both do this. So `roi_depth_node` subtracts the padding and divides by the
-scale:
+The DNN image encoder letterboxes the colour image into the network input: one scale
+for both axes, then zero padding split evenly. `roi_depth_node` undoes it:
 
 ```
 color_x = (net_x - pad_x) * color_w / resized_w
 color_y = (net_y - pad_y) * color_h / resized_h
 ```
-
-Before 2026-09-26 the node stretched instead (`color_y = net_y * 0.75`),
-which is right only at the image centre row. At the top and bottom of the
-picture it was off by 60 px, and every box came out 25% too short.
 
 ### Depth-to-colour match
 
@@ -159,77 +139,34 @@ only and can read the background behind a small, distant plate. For each box,
 Cost per box is bounded: at most 256×64 depth candidates and a 64×64
 colour grid; larger regions are subsampled evenly. If the plate itself returned
 no depth, a background seen past its edge can still be sampled; in keypoint
-mode the 3σ gate below then usually keeps the PnP range.
+mode the 3σ gate then usually keeps the PnP range.
 
-## Parameters (`roi_depth_node`)
+## Parameters
 
-| Parameter | Default | Description |
-|---|---|---|
-| `depth_ns` | `/camera/depth` | Namespace for depth topics |
-| `color_ns` | `/camera/color` | Namespace for color topics |
-| `output_frame_id` | `camera` | `frame_id` written into the published `PanelDetectionArray` |
-| `depth_scale` | `0.001` | Depth unit → metres (D435i default) |
-| `min_depth_m` | `0.1` | Reject depth samples closer than this |
-| `max_depth_m` | `10.0` | Reject depth samples farther than this |
-| `center_sample_fraction` | `0.25` | Inner fraction of bbox to sample for depth (0.25 → inner 6.25% of area) |
-| `depth_max_age_s` | `0.05` | Max `|detection_stamp - depth_stamp|` before a detection is dropped instead of paired with stale/future depth |
-| `max_detections` | `16` | Cap on detections processed per `/detections_output` callback |
-| `detections_topic` | `/detections_output` | Driving input (Detection2DArray, network space) |
-| `network_width`/`network_height` | `640`/`640` | TensorRT input size, for undoing the letterbox |
-| `color_width`/`color_height` | `640`/`480` | Color stream size, for undoing the letterbox |
-| `exact_stamp_sync` | `false` | In keypoint mode, wait for identical-stamp depth and calibration (bounded queues) |
-| `input_mode` | `detections` | `detections` (Detection2DArray) or `armor_keypoints` (ArmorKeypointsArray) |
-| `keypoints_topic` | `/cv/armor_keypoints` | Driving input in `armor_keypoints` mode |
-| `plate.light_bar_spacing_m` | `0.135` | **Placeholder** (old small armor): centre-to-centre light-bar distance; set in `config/armor_geometry.yaml` |
-| `plate.light_bar_length_m` | `0.055` | **Placeholder** (old small armor): one light bar's length |
-| `keypoint_min_confidence` | `0.5` | All 4 keypoints must reach this to attempt a pose |
-| `keypoint_px_std` | `1.0` | Keypoint noise, network px, for the range and yaw σ models |
-| `max_reproj_err_px` | `3.0` | RMS reprojection gate, colour px |
-| `normal_yaw_std_floor_rad` | `0.03` | Lower bound on `normal_yaw_std` |
-| `depth_noise_base_m`/`depth_noise_range_coeff` | `0.03`/`0.01` | Depth σ = base + coeff·z², for range fusion |
-| `extrinsics.rotation`/`extrinsics.translation` | empty | Depth→colour, 9 values column-major and 3 in metres; `extrinsics_relay_node` sets them. Both are needed before any detection is published |
+Names and defaults are declared in [`roi_depth_node.cpp`](src/roi_depth_node.cpp). The
+YOLO launch overrides the topic namespaces and image sizes. `extrinsics.rotation` is
+9 values, column-major, and `extrinsics.translation` 3 in metres, depth → colour.
+`center_sample_fraction` applies to each box side.
 
-Startup fails on a zero, negative or nonfinite `keypoint_px_std` or depth σ
-(one of the two depth terms may be 0), a yaw floor outside 0–π, or malformed
-extrinsics. Malformed runtime extrinsics are rejected.
+## Constraints
 
-The two plate values are placeholders until the new dot-matrix panel's CAD
-exists; [context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits).
-`roi_depth_launch.py` loads `config/armor_geometry.yaml`; any other launch
-running this node in keypoint mode must load it too.
-
-## Build
-
-```bash
-cd <your_ws>
-colcon build --packages-select roi_depth_query
-source install/setup.bash
-```
-
-## Launch
-
-```bash
-# Standalone: camera + roi_depth_node, feed /detections_output yourself
-ros2 launch roi_depth_query roi_depth_launch.py
-```
-
-For production, run the YOLO launch and `thornbots_pkg`'s `auto.launch.py`
-using the [two-terminal recipe](../realsense-yolov8-nitros-bridge/README.md#full-robot-pipeline).
-The YOLO launch supplies detections; `auto.launch.py` owns aiming and the
-serial bridge. Stop the standalone launch above first: both open the camera.
-
-For the diagnostic overlay, run `ros2 run roi_depth_query
-detection_picker_visualizer`. It letterboxes `/color/image_raw` into network
-space, synchronizes it with `/detections_output`, and publishes
-`yolov8_processed_image` with confidence, centrality, priority and team factors.
-It preserves the former picker's pixel-space score; the live selector uses 3D
-grouping, so this is an approximation of that decision. Detections whose label
-the box path would drop are drawn but never picked. While the referee reports
-`robot_id` 0 (unassigned), the team is `is_blue_fallback`. Parameters live in
-[the C++ node](src/detection_picker_visualizer.cpp).
-
-`colcon test --packages-select roi_depth_query` includes the timestamp
-synchronizer gtests (exact and approximate matching, strict slop, queue
-eviction and arrival-order ties), the stamp-difference tests, and
-`test_plate_pose` (pose recovery, noise Monte Carlo, optical->body,
-fusion weights, degenerate solves; OpenCV only, no rclcpp).
+- `config/armor_geometry.yaml` holds **placeholder** plate dimensions (the old small
+  armor) until the new dot-matrix panel's CAD exists
+  ([context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits)).
+  Don't trust PnP range or normals before then. Any launch that runs keypoint mode must
+  load this file.
+- `roi_depth_node.cpp` letterbox: it must match `DnnImageEncoderNode`'s arithmetic,
+  including the truncated resize. An error here, or in the
+  [axis conversion](#coordinate-convention), gives plausible but misaimed points.
+- `network_width`/`height` and `color_width`/`height` must match the real streams, for
+  the same reason.
+- `stamp_diff.hpp`: diff received stamps with `absStampDiffS`. `rclcpp::Time(msg)`
+  throws on a negative stamp, which a wall-clock step can produce, and that kills the
+  whole camera container.
+- `depthFor` picks the depth frame nearest the detection's stamp. Pairing the newest
+  frame reads a scene where the panel and head have already moved.
+- Publish empty arrays too: downstream target-loss timeouts rely on one array per input.
+- `extrinsics_relay_node` must run, and must subscribe transient-local, because
+  realsense-ros publishes the extrinsics once. Without them every array is empty.
+- The depth noise model (`depth_noise_base_m`, `depth_noise_range_coeff`) must match
+  `target_tracker`'s.

@@ -19,8 +19,6 @@
 #include <optional>
 #include <utility>
 
-// Python message_filters matching for two streams: approximate matches remove
-// only the chosen stamps; exact matches also discard older queued stamps.
 template<class Left, class Right>
 class VisualizerSync {
 public:
