@@ -31,7 +31,7 @@ namespace
 {
 constexpr double kF = 615.0;
 constexpr double kGate = 3.0;  // px
-const PlateGeometry kGeom{0.135, 0.055};
+const PlateGeometry kGeom{0.10931, 0.08359};
 const cv::Matx33d kK(kF, 0, 320, 0, kF, 240, 0, 0, 1);
 const cv::Mat kNoDist = cv::Mat::zeros(1, 5, CV_64F);
 
@@ -68,7 +68,7 @@ double bodyYaw(const cv::Vec3d & n_optical)
 
 struct Stats
 {
-  double rms_yaw_deg, median_yaw_deg, oracle_median_deg, flip_frac, rms_pos_m, range_std_m;
+  double rms_yaw_deg, median_yaw_deg, oracle_median_deg, flip_frac, rms_pos_m, range_rms_m;
   double model_yaw_std_deg, published_frac, covered_frac;
   int ok;
 };
@@ -82,7 +82,7 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
   const double true_yaw = bodyYaw(outward(R));
   const auto clean = project(R, t);
   std::vector<double> yaw_err, oracle_err;
-  double pos2 = 0.0, z_sum = 0.0, z2_sum = 0.0;
+  double pos2 = 0.0, z2 = 0.0;
   int flips = 0, covered = 0, published = 0;
   for (int k = 0; k < n; ++k) {
     auto px = clean;
@@ -102,8 +102,7 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
       if (std::abs(e) <= 3.0 * sd) {++covered;}
     }
     pos2 += std::pow(cv::norm(pose.t - t), 2);
-    z_sum += pose.t[2];
-    z2_sum += pose.t[2] * pose.t[2];
+    z2 += std::pow(pose.t[2] - range, 2);
   }
   Stats s{};
   s.ok = static_cast<int>(yaw_err.size());
@@ -120,8 +119,7 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
   s.published_frac = static_cast<double>(published) / s.ok;
   s.flip_frac = static_cast<double>(flips) / s.ok;
   s.rms_pos_m = std::sqrt(pos2 / s.ok);
-  const double zm = z_sum / s.ok;
-  s.range_std_m = std::sqrt(std::max(0.0, z2_sum / s.ok - zm * zm));
+  s.range_rms_m = std::sqrt(z2 / s.ok);
   s.model_yaw_std_deg = deg(
     roi_depth_query::normalYawStd(t, outward(R), kGeom, kF, px_std, 0.0));
   return s;
@@ -154,7 +152,7 @@ TEST(PlatePose, NoiseFreeRecoversPose) {
 
 TEST(PlatePose, NoisyYawAndPosition) {
   std::printf(
-    "range yaw | rms_yaw med_yaw oracle_med flip | rms_pos z_std mc/model | "
+    "range yaw | rms_yaw med_yaw oracle_med flip | rms_pos z_rms mc/model | "
     "yaw_std_model covered\n");
   for (double yaw_deg : {0.0, 30.0}) {
     for (double range : {2.0, 4.0, 6.0}) {
@@ -168,10 +166,11 @@ TEST(PlatePose, NoisyYawAndPosition) {
         "%3.0f m %3.0f | %5.1f   %5.1f   %5.1f      %4.2f | "
         "%5.3f   %5.3f/%5.3f   | %5.1f    %4.2f\n",
         range, yaw_deg, s.rms_yaw_deg, s.median_yaw_deg, s.oracle_median_deg, s.flip_frac,
-        s.rms_pos_m, s.range_std_m, z_model, s.model_yaw_std_deg, s.covered_frac);
+        s.rms_pos_m, s.range_rms_m, z_model, s.model_yaw_std_deg, s.covered_frac);
       std::printf("        published normals %4.2f\n", s.published_frac);
       EXPECT_GT(s.ok, 1900);
-      EXPECT_NEAR(s.range_std_m / z_model, 1.0, 0.3);
+      EXPECT_LT(s.range_rms_m / z_model, 1.0);
+      EXPECT_GT(s.range_rms_m / z_model, 0.65);
       EXPECT_GT(s.covered_frac, 0.9);
     }
   }
@@ -187,10 +186,10 @@ TEST(PlatePose, FusionWeights) {
   EXPECT_NEAR(dn.z, 4.8, 1e-12);
   EXPECT_NEAR(roi_depth_query::depthRangeStd(4.0, 0.03, 0.01), 0.19, 1e-12);
   EXPECT_NEAR(
-    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0), std::sqrt(2.0) * 16.0 / 83.025, 1e-12);
+    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.1, 1.0), std::sqrt(2.0) * 16.0 / 61.5, 1e-12);
   EXPECT_NEAR(
-    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0, 0.5),
-    2.0 * roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0), 1e-12);
+    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.1, 1.0, 0.5),
+    2.0 * roi_depth_query::pnpRangeStd(4.0, 615.0, 0.1, 1.0), 1e-12);
 }
 
 TEST(PlatePose, AcceptedNoiseFusesFinite) {

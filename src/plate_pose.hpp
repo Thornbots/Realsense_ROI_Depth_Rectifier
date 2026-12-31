@@ -59,7 +59,8 @@ inline double depthRangeStd(double z, double base_m, double coeff)
   return base_m + coeff * z * z;
 }
 
-// sqrt(2) z^2 sigma_px / (f L cos(view)); sqrt(2) is fitted to test_plate_pose's Monte Carlo.
+// sqrt(2) z^2 sigma_px / (f L cos(view)); sqrt(2) covers PnP's short bias as well as its scatter
+// (test_plate_pose's Monte Carlo).
 inline double pnpRangeStd(
   double z, double f_px, double bar_spacing_m, double px_std, double cos_view = 1.0)
 {

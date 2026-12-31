@@ -88,9 +88,9 @@ public:
     }
     keypoints_topic_ = declare_parameter<std::string>("keypoints_topic", "/cv/armor_keypoints");
     exact_stamp_sync_ = declare_parameter<bool>("exact_stamp_sync", false);
-    // PLACEHOLDER geometry, mirrored from config/armor_geometry.yaml.
-    geom_.bar_spacing_m = declare_parameter<double>("plate.light_bar_spacing_m", 0.135);
-    geom_.bar_length_m = declare_parameter<double>("plate.light_bar_length_m", 0.055);
+    // Mirrors config/armor_geometry.yaml.
+    geom_.bar_spacing_m = declare_parameter<double>("plate.light_bar_spacing_m", 0.10931);
+    geom_.bar_length_m = declare_parameter<double>("plate.light_bar_length_m", 0.08359);
     min_kp_conf_ = declare_parameter<double>("keypoint_min_confidence", 0.5);
     kp_px_std_ = declare_parameter<double>("keypoint_px_std", 1.0);
     max_reproj_px_ = declare_parameter<double>("max_reproj_err_px", 3.0);

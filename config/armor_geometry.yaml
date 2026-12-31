@@ -1,6 +1,6 @@
-# PLACEHOLDER, both: the old small-armor plate. Replace from the new dot-matrix panel's CAD
-# before trusting PnP range or normals.
+# 2027 LED panel: the rectangle through the detector's four keypoints, m. Change it only together
+# with the model. See README.md#constraints.
 /**:
   ros__parameters:
-    plate.light_bar_spacing_m: 0.135  # centre to centre
-    plate.light_bar_length_m: 0.055
+    plate.light_bar_spacing_m: 0.10931  # width
+    plate.light_bar_length_m: 0.08359   # height
