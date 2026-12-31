@@ -74,9 +74,15 @@ such as the 15° cant against gravity.
 **Yaw std.** `normal_yaw_std` is the model std at the plate angle nearest head-on that the reading allows
 within 2σ, not at the measured angle: near head-on the measured angle is mostly noise, and its own std
 would trust the noisiest readings most ([#37](https://github.com/Thornbots/Realsense_ROI_Depth_Rectifier/issues/37)).
-At 3 m with 1 px keypoint noise, plates within about 35° of head-on get σ near π, so they carry no yaw;
-side panels near 70° get about 0.05 rad. The model counts the bar length's noise, since the bar spacing
-over the bar length gives cos(yaw).
+The model assumes `normal_yaw_px_std` of corner noise (3 px in `armor_geometry.yaml`), apart from
+`keypoint_px_std`, which weights the range fusion. It counts the bar length's noise too, since the bar
+spacing over the bar length gives cos(yaw). At 3 m with 1 px of real noise, the median σ is π up to 45°
+from head-on, so those plates carry no yaw; it is about 0.35 rad at 60° and 0.2 at 70°. Single readings
+scatter around those medians, more with more noise. If the real noise is above what the model assumes, σ
+is too small and the tracker trusts noisy normals, which is why `target_tracker` ships with them off. The
+0.135 × 0.055 m panel is short, so its cos(yaw) is noisy: in sim, 2 px assumed only holds up to 1.5 px of
+real noise, and 3 px holds up to 2 px ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
+`ros2 param set` changes it at once.
 
 ### Depth-to-colour match
 
@@ -96,7 +102,11 @@ sizes. `extrinsics.rotation` is 9 values column-major, `extrinsics.translation` 
 - `config/armor_geometry.yaml` holds **placeholder** plate dimensions (the old small armor) until the new
   dot-matrix panel's CAD exists
   ([context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits)). Don't trust PnP range
-  or normals before then. Any launch running keypoint mode must load this file.
+  or normals before then. Any launch running keypoint mode must load this file. A wrong size looks like a
+  turn or a range error, and the reprojection error stays under 0.05 px, so the node can't tell. The
+  sentry CAD's lit strips are about 0.1315 × 0.055 m: against 0.135 × 0.055, a still panel at 3 m reads
+  23° at 20° and PnP range is up to 3% long. If they were 0.1309 × 0.0596, head-on would read 22° and
+  range 4-8% short. Check the bars against this file ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
 - `roi_depth_node.cpp` letterbox inverse must match `DnnImageEncoderNode` (one scale, padding split evenly,
   truncated resize). An error here or in the [axis conversion](#coordinate-convention) gives plausible but
   misaimed points.

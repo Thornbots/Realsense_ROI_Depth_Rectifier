@@ -4,3 +4,4 @@
   ros__parameters:
     plate.light_bar_spacing_m: 0.135  # centre to centre
     plate.light_bar_length_m: 0.055
+    normal_yaw_px_std: 3.0  # px of corner noise the yaw std assumes for this panel

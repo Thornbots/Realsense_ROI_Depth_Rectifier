@@ -295,6 +295,14 @@ TEST(NoiseSettings, UnusableValuesThrowAtStartup)
   }
   EXPECT_THROW(makeNode({{"depth_noise_range_coeff", kNaN}}), std::invalid_argument);
   EXPECT_THROW(makeNode({{"normal_yaw_std_floor_rad", kNaN}}), std::invalid_argument);
+  for (const double bad : {0.0, -1.0, kNaN, std::numeric_limits<double>::infinity()}) {
+    EXPECT_THROW(makeNode({{"normal_yaw_px_std", bad}}), std::invalid_argument) << bad;
+  }
+  const auto node = makeNode({});
+  EXPECT_DOUBLE_EQ(node->get_parameter("normal_yaw_px_std").as_double(), 3.0);
+  EXPECT_TRUE(node->set_parameter({"normal_yaw_px_std", 2.0}).successful);
+  EXPECT_FALSE(node->set_parameter({"normal_yaw_px_std", 0.0}).successful);
+  EXPECT_DOUBLE_EQ(node->get_parameter("normal_yaw_px_std").as_double(), 2.0);
   EXPECT_NO_THROW(makeNode({{"depth_noise_base_m", 0.0}}));
   EXPECT_NO_THROW(makeNode({{"depth_noise_range_coeff", 0.0}}));
 }

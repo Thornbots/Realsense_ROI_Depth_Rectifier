@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include <opencv2/calib3d.hpp>
@@ -32,6 +33,7 @@ namespace
 constexpr double kF = 615.0;
 constexpr double kGate = 3.0;  // px
 const PlateGeometry kGeom{0.135, 0.055};
+constexpr double kDefaultYawPxStd = 3.0;  // roi_depth_node's normal_yaw_px_std
 const cv::Matx33d kK(kF, 0, 320, 0, kF, 240, 0, 0, 1);
 const cv::Mat kNoDist = cv::Mat::zeros(1, 5, CV_64F);
 
@@ -229,10 +231,10 @@ struct Readings
   double covered_frac;  // the nearer IPPE solution within 3 sigma
 };
 
-Readings yawReadings(double range, double yaw_deg)
+Readings yawReadings(double range, double yaw_deg, double px_std, double assumed_px_std)
 {
   std::mt19937 rng(3);
-  std::normal_distribution<double> noise(0.0, 1.0);
+  std::normal_distribution<double> noise(0.0, px_std);
   const cv::Vec3d t(0.0, 0.0, range);
   const cv::Matx33d R = plateRotation(rad(yaw_deg), rad(15));
   const double true_yaw = bodyYaw(outward(R));
@@ -245,7 +247,7 @@ Readings yawReadings(double range, double yaw_deg)
     const auto pose = roi_depth_query::solvePlatePose(px, kGeom, kK, kNoDist, kGate);
     if (!pose.ok) {continue;}
     ++ok;
-    const double sd = roi_depth_query::plateYawStd(pose, kGeom, kF, 1.0, 0.03);
+    const double sd = roi_depth_query::plateYawStd(pose, kGeom, kF, assumed_px_std, 0.03);
     const double e = std::min(
       std::abs(wrap(bodyYaw(pose.outwardNormalOptical()) - true_yaw)),
       std::abs(wrap(bodyYaw(pose.alt_normal_optical) - true_yaw)));
@@ -257,16 +259,19 @@ Readings yawReadings(double range, double yaw_deg)
 }  // namespace
 
 TEST(PlatePose, HeadOnReadingsAreNotTrustedWhateverTheirNoise) {
-  const auto r = yawReadings(3.0, 0.0);
-  EXPECT_LT(r.trusted_frac, 0.01);
-  EXPECT_GT(r.covered_frac, 0.99);
+  for (double px_std : {1.0, 2.0}) {
+    const auto r = yawReadings(3.0, 0.0, px_std, kDefaultYawPxStd);
+    EXPECT_LT(r.trusted_frac, 0.005) << px_std;
+    EXPECT_GT(r.covered_frac, 0.98) << px_std;
+  }
 }
 
 TEST(PlatePose, SidePanelReadingsAreTrustedAndCovered) {
-  for (double yaw_deg : {50.0, 70.0}) {
-    const auto r = yawReadings(3.0, yaw_deg);
-    EXPECT_GT(r.trusted_frac, 0.9) << yaw_deg;
-    EXPECT_GT(r.covered_frac, 0.95) << yaw_deg;
+  const std::vector<std::pair<double, double>> cases{{1.0, 50.0}, {1.0, 70.0}, {2.0, 70.0}};
+  for (const auto & [px_std, yaw_deg] : cases) {
+    const auto r = yawReadings(3.0, yaw_deg, px_std, px_std);
+    EXPECT_GT(r.trusted_frac, 0.9) << px_std << " px, " << yaw_deg;
+    EXPECT_GT(r.covered_frac, 0.95) << px_std << " px, " << yaw_deg;
   }
 }
 
