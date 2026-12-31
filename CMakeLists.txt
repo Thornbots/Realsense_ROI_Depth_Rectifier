@@ -67,12 +67,14 @@ if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(test_frame_output test/test_frame_output.cpp)
+  # colcon tests packages in parallel, and thornbots_pkg publishes the same topics.
+  set(TEST_DOMAIN ENV ROS_DOMAIN_ID=231)
+  ament_add_gtest(test_frame_output test/test_frame_output.cpp ${TEST_DOMAIN})
   target_include_directories(test_frame_output PRIVATE src ${realsense2_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS})
   ament_target_dependencies(test_frame_output rclcpp rclcpp_components sensor_msgs geometry_msgs
     vision_msgs realsense2_camera_msgs cv_bridge dji_serial_bridge)
   target_link_libraries(test_frame_output roi_depth_node)
-  ament_add_gtest(test_extrinsics_relay test/test_extrinsics_relay.cpp TIMEOUT 120)
+  ament_add_gtest(test_extrinsics_relay test/test_extrinsics_relay.cpp TIMEOUT 120 ${TEST_DOMAIN})
   ament_target_dependencies(test_extrinsics_relay rclcpp realsense2_camera_msgs)
   target_compile_definitions(test_extrinsics_relay PRIVATE
     RELAY_EXECUTABLE="$<TARGET_FILE:extrinsics_relay_node>")
@@ -84,7 +86,8 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_stamp_diff rclcpp)
   ament_add_gtest(test_visualizer_sync test/test_visualizer_sync.cpp)
   target_include_directories(test_visualizer_sync PRIVATE src)
-  ament_add_gtest(test_detection_picker_visualizer test/test_detection_picker_visualizer.cpp)
+  ament_add_gtest(test_detection_picker_visualizer test/test_detection_picker_visualizer.cpp
+    ${TEST_DOMAIN})
   ament_target_dependencies(test_detection_picker_visualizer
     rclcpp sensor_msgs vision_msgs dji_serial_bridge)
   target_compile_definitions(test_detection_picker_visualizer PRIVATE
@@ -97,7 +100,7 @@ if(BUILD_TESTING)
   target_include_directories(test_depth_match PRIVATE
     src ${realsense2_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(test_depth_match ${realsense2_LIBRARY} ${OpenCV_LIBS})
-  ament_add_gtest(test_range_match test/test_range_match.cpp)
+  ament_add_gtest(test_range_match test/test_range_match.cpp ${TEST_DOMAIN})
   target_include_directories(test_range_match PRIVATE
     src ${realsense2_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS})
   ament_target_dependencies(test_range_match rclcpp rclcpp_components sensor_msgs geometry_msgs
