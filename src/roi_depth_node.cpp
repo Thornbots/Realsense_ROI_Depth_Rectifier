@@ -195,8 +195,8 @@ public:
       max_detections_);
     if (input_mode_ == "armor_keypoints") {
       RCLCPP_INFO(
-        get_logger(), "  plate light bars: spacing %.3f m, length %.3f m (PLACEHOLDER until new "
-        "panel CAD)", geom_.bar_spacing_m, geom_.bar_length_m);
+        get_logger(), "  plate light bars: spacing %.5f m, length %.5f m",
+        geom_.bar_spacing_m, geom_.bar_length_m);
     }
   }
 
