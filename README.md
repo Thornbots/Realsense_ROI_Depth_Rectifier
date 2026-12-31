@@ -67,10 +67,23 @@ box path, as do low-confidence keypoints. A bad solve alone never drops a detect
 needs valid depth.
 
 **Flip ambiguity.** A small plane has two near-equal poses mirrored about the line of sight; at 1 px noise
-the lower-error pick is wrong 40–50% of the time. When the other solution also reprojects within
-`max_reproj_err_px` and its yaw differs by over 2σ, position is kept and `has_normal` is false. Don't widen
-σ instead: a flipped yaw would pass the tracker's gate. Resolving it needs a prior this node lacks, such as
-the 15° cant against gravity.
+the lower-error pick is wrong 40–50% of the time. The node publishes that pick anyway; `target_tracker`
+uses a normal only when its mirror doesn't fit the track. Resolving it here needs a prior this node lacks,
+such as the 15° cant against gravity.
+
+**Yaw std.** `normal_yaw_std` is the model std at the plate angle nearest head-on that the reading allows
+within 2σ, not at the measured angle: near head-on the measured angle is mostly noise, and its own std
+would trust the noisiest readings most ([#37](https://github.com/Thornbots/Realsense_ROI_Depth_Rectifier/issues/37)).
+The model assumes `normal_yaw_px_std` of corner noise (3 px in `armor_geometry.yaml`), apart from
+`keypoint_px_std`, which weights the range fusion. It counts the bar length's noise too, since the bar
+spacing over the bar length gives cos(yaw). At 3 m with 1 px of real noise, the median σ is π up to 45°
+from head-on, so those plates carry no yaw; it is about 0.35 rad at 60° and 0.2 at 70°. Single readings
+scatter around those medians, more with more noise. If the real noise is above what the model assumes, σ
+is too small and the tracker trusts noisy normals; PLATE-yaw says when to turn them off in `target_tracker`. The
+0.131 × 0.055 m panel is short, so its cos(yaw) is noisy: in sim, 2 px assumed only holds up to 1.5 px of
+real noise, and 3 px holds up to 2 px ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
+`ros2 param set /roi_depth_node normal_yaw_px_std 2.0` changes it at once; write `2.0`, as `2` is an integer
+and is rejected.
 
 ### Depth-to-colour match
 
@@ -87,10 +100,14 @@ sizes. `extrinsics.rotation` is 9 values column-major, `extrinsics.translation` 
 
 ## Constraints
 
-- `config/armor_geometry.yaml` holds **placeholder** plate dimensions (the old small armor) until the new
-  dot-matrix panel's CAD exists
-  ([context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits)). Don't trust PnP range
-  or normals before then. Any launch running keypoint mode must load this file.
+- `config/armor_geometry.yaml` holds the old sticker panel's lit strips, 0.131 × 0.055 m, measured from
+  the AM02 / sentry CAD and not yet checked on a robot
+  ([context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits)). LED panels need
+  their own size unless the model marks both panels the same way. Any launch running keypoint mode must
+  load this file. A wrong size looks like a turn or a range error, and the reprojection error stays under
+  0.05 px, so the node can't tell: at 3 m, 0.135 m set against 0.1315 m strips reads 23° at 20° and PnP
+  range up to 3% long, and 0.135 × 0.055 against 0.1309 × 0.0596 reads 22° head-on and range 4-8%
+  short ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
 - `roi_depth_node.cpp` letterbox inverse must match `DnnImageEncoderNode` (one scale, padding split evenly,
   truncated resize). An error here or in the [axis conversion](#coordinate-convention) gives plausible but
   misaimed points.

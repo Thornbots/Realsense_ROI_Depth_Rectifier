@@ -77,19 +77,16 @@ struct FusedRange
 
 FusedRange fuseRange(double z_depth, double std_depth, double z_pnp, double std_pnp);
 
-// 1-sigma, rad, about the camera's up axis.
+// 1-sigma, rad, about the camera's up axis, for a plate at this true pose.
 double normalYawStd(
   const cv::Vec3d & t_optical, const cv::Vec3d & n_optical, const PlateGeometry & g,
   double f_px, double px_std, double floor_rad);
 
+// normalYawStd at the angle nearest head-on within 2 sigma of the reading: near head-on the
+// measured angle is mostly noise.
 double plateYawStd(
   const PlatePose & pose, const PlateGeometry & g, double f_px, double px_std,
   double floor_rad);
-
-// Withhold the normal when true: widening sigma would let a flipped yaw pass the tracker's gate.
-bool plateYawAmbiguous(
-  const PlatePose & pose, const PlateGeometry & g, double f_px, double px_std,
-  double floor_rad, double max_reproj_err_px);
 
 }  // namespace roi_depth_query
 

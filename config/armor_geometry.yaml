@@ -1,6 +1,7 @@
-# PLACEHOLDER, both: the old small-armor plate. Replace from the new dot-matrix panel's CAD
-# before trusting PnP range or normals.
+# Old sticker panel: the lit strips' keypoint rectangle from the AM02 / sentry CAD, not yet checked
+# on a robot. LED panels need another size unless the model was trained on both (README.md#constraints).
 /**:
   ros__parameters:
-    plate.light_bar_spacing_m: 0.135  # centre to centre
+    plate.light_bar_spacing_m: 0.131  # lit strip to lit strip
     plate.light_bar_length_m: 0.055
+    normal_yaw_px_std: 3.0  # px of corner noise the yaw std assumes for this panel

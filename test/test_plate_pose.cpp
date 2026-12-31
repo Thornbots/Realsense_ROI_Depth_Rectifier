@@ -18,10 +18,12 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include <opencv2/calib3d.hpp>
 
+#include "armor_geometry_yaml.hpp"
 #include "plate_pose.hpp"
 
 using roi_depth_query::PlateGeometry;
@@ -31,7 +33,9 @@ namespace
 {
 constexpr double kF = 615.0;
 constexpr double kGate = 3.0;  // px
-const PlateGeometry kGeom{0.135, 0.055};
+const PlateGeometry kGeom{
+  armorGeometryValue("plate.light_bar_spacing_m"), armorGeometryValue("plate.light_bar_length_m")};
+const double kShippedYawPxStd = armorGeometryValue("normal_yaw_px_std");
 const cv::Matx33d kK(kF, 0, 320, 0, kF, 240, 0, 0, 1);
 const cv::Mat kNoDist = cv::Mat::zeros(1, 5, CV_64F);
 
@@ -69,7 +73,7 @@ double bodyYaw(const cv::Vec3d & n_optical)
 struct Stats
 {
   double rms_yaw_deg, median_yaw_deg, oracle_median_deg, flip_frac, rms_pos_m, range_std_m;
-  double model_yaw_std_deg, published_frac, covered_frac;
+  double model_yaw_std_deg, covered_frac;
   int ok;
 };
 
@@ -83,7 +87,7 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
   const auto clean = project(R, t);
   std::vector<double> yaw_err, oracle_err;
   double pos2 = 0.0, z_sum = 0.0, z2_sum = 0.0;
-  int flips = 0, covered = 0, published = 0;
+  int flips = 0, covered = 0;
   for (int k = 0; k < n; ++k) {
     auto px = clean;
     for (auto & p : px) {
@@ -96,11 +100,8 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
     const double e_alt = std::abs(wrap(bodyYaw(pose.alt_normal_optical) - true_yaw));
     if (e_alt < std::abs(e)) {++flips;}
     oracle_err.push_back(std::min(e_alt, std::abs(e)));
-    if (!roi_depth_query::plateYawAmbiguous(pose, kGeom, kF, px_std, 0.03, kGate)) {
-      ++published;
-      const double sd = roi_depth_query::plateYawStd(pose, kGeom, kF, px_std, 0.03);
-      if (std::abs(e) <= 3.0 * sd) {++covered;}
-    }
+    const double sd = roi_depth_query::plateYawStd(pose, kGeom, kF, px_std, 0.03);
+    if (std::min(std::abs(e), e_alt) <= 3.0 * sd) {++covered;}
     pos2 += std::pow(cv::norm(pose.t - t), 2);
     z_sum += pose.t[2];
     z2_sum += pose.t[2] * pose.t[2];
@@ -116,8 +117,7 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
   s.median_yaw_deg = deg(yaw_err[s.ok / 2]);
   std::nth_element(oracle_err.begin(), oracle_err.begin() + s.ok / 2, oracle_err.end());
   s.oracle_median_deg = deg(oracle_err[s.ok / 2]);
-  s.covered_frac = published ? static_cast<double>(covered) / published : 1.0;
-  s.published_frac = static_cast<double>(published) / s.ok;
+  s.covered_frac = static_cast<double>(covered) / s.ok;
   s.flip_frac = static_cast<double>(flips) / s.ok;
   s.rms_pos_m = std::sqrt(pos2 / s.ok);
   const double zm = z_sum / s.ok;
@@ -169,7 +169,6 @@ TEST(PlatePose, NoisyYawAndPosition) {
         "%5.3f   %5.3f/%5.3f   | %5.1f    %4.2f\n",
         range, yaw_deg, s.rms_yaw_deg, s.median_yaw_deg, s.oracle_median_deg, s.flip_frac,
         s.rms_pos_m, s.range_std_m, z_model, s.model_yaw_std_deg, s.covered_frac);
-      std::printf("        published normals %4.2f\n", s.published_frac);
       EXPECT_GT(s.ok, 1900);
       EXPECT_NEAR(s.range_std_m / z_model, 1.0, 0.3);
       EXPECT_GT(s.covered_frac, 0.9);
@@ -187,10 +186,10 @@ TEST(PlatePose, FusionWeights) {
   EXPECT_NEAR(dn.z, 4.8, 1e-12);
   EXPECT_NEAR(roi_depth_query::depthRangeStd(4.0, 0.03, 0.01), 0.19, 1e-12);
   EXPECT_NEAR(
-    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0), std::sqrt(2.0) * 16.0 / 83.025, 1e-12);
+    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.131, 1.0), std::sqrt(2.0) * 16.0 / 80.565, 1e-12);
   EXPECT_NEAR(
-    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0, 0.5),
-    2.0 * roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0), 1e-12);
+    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.131, 1.0, 0.5),
+    2.0 * roi_depth_query::pnpRangeStd(4.0, 615.0, 0.131, 1.0), 1e-12);
 }
 
 TEST(PlatePose, AcceptedNoiseFusesFinite) {
@@ -220,8 +219,62 @@ TEST(PlatePose, YawStdModel) {
   const double s30 = roi_depth_query::normalYawStd(t, n30, kGeom, kF, 1.0, 0.0);
   const double s0 = roi_depth_query::normalYawStd(t, n0, kGeom, kF, 1.0, 0.0);
   EXPECT_LT(s30, s0);
-  EXPECT_NEAR(s30, 1.0 / (kF * kGeom.bar_spacing_m * 0.5 / 4.0), 0.02);
+  const double cos_sd = std::hypot(
+    4.0 / (kF * kGeom.bar_spacing_m), std::cos(rad(30)) * 4.0 / (kF * kGeom.bar_length_m));
+  EXPECT_NEAR(s30, cos_sd / 0.5, 0.01);
   EXPECT_DOUBLE_EQ(roi_depth_query::normalYawStd(t, n30, kGeom, kF, 1.0, 0.5), 0.5);
+}
+
+namespace
+{
+struct Readings
+{
+  double trusted_frac;  // std under 0.3 rad
+  double covered_frac;  // the nearer IPPE solution within 3 sigma
+};
+
+Readings yawReadings(double range, double yaw_deg, double px_std, double assumed_px_std)
+{
+  std::mt19937 rng(3);
+  std::normal_distribution<double> noise(0.0, px_std);
+  const cv::Vec3d t(0.0, 0.0, range);
+  const cv::Matx33d R = plateRotation(rad(yaw_deg), rad(15));
+  const double true_yaw = bodyYaw(outward(R));
+  int ok = 0, trusted = 0, covered = 0;
+  for (int k = 0; k < 2000; ++k) {
+    auto px = project(R, t);
+    for (auto & p : px) {
+      p.x += noise(rng); p.y += noise(rng);
+    }
+    const auto pose = roi_depth_query::solvePlatePose(px, kGeom, kK, kNoDist, kGate);
+    if (!pose.ok) {continue;}
+    ++ok;
+    const double sd = roi_depth_query::plateYawStd(pose, kGeom, kF, assumed_px_std, 0.03);
+    const double e = std::min(
+      std::abs(wrap(bodyYaw(pose.outwardNormalOptical()) - true_yaw)),
+      std::abs(wrap(bodyYaw(pose.alt_normal_optical) - true_yaw)));
+    trusted += sd < 0.3;
+    covered += e <= 3.0 * sd;
+  }
+  return {static_cast<double>(trusted) / ok, static_cast<double>(covered) / ok};
+}
+}  // namespace
+
+TEST(PlatePose, HeadOnReadingsAreNotTrustedWhateverTheirNoise) {
+  for (double px_std : {1.0, 2.0}) {
+    const auto r = yawReadings(3.0, 0.0, px_std, kShippedYawPxStd);
+    EXPECT_LT(r.trusted_frac, 0.005) << px_std;
+    EXPECT_GT(r.covered_frac, 0.98) << px_std;
+  }
+}
+
+TEST(PlatePose, SidePanelReadingsAreTrustedAndCovered) {
+  const std::vector<std::pair<double, double>> cases{{1.0, 50.0}, {1.0, 70.0}, {2.0, 70.0}};
+  for (const auto & [px_std, yaw_deg] : cases) {
+    const auto r = yawReadings(3.0, yaw_deg, px_std, px_std);
+    EXPECT_GT(r.trusted_frac, 0.9) << px_std << " px, " << yaw_deg;
+    EXPECT_GT(r.covered_frac, 0.95) << px_std << " px, " << yaw_deg;
+  }
 }
 
 TEST(PlatePose, DegenerateRejected) {
