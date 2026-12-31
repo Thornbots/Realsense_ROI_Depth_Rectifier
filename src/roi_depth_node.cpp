@@ -496,15 +496,13 @@ private:
       }
       msg->center = toPoint(opticalToBody(t));
       msg->depth_m = static_cast<float>(z);
-      if (!plateYawAmbiguous(pose, geom_, f, px_std, yaw_std_floor_, max_reproj_px_)) {
-        const cv::Vec3d nb = opticalToBody(pose.outwardNormalOptical());
-        msg->normal.x = nb[0];
-        msg->normal.y = nb[1];
-        msg->normal.z = nb[2];
-        msg->has_normal = true;
-        msg->normal_yaw_std = static_cast<float>(
-          plateYawStd(pose, geom_, f, px_std, yaw_std_floor_));
-      }
+      const cv::Vec3d nb = opticalToBody(pose.outwardNormalOptical());
+      msg->normal.x = nb[0];
+      msg->normal.y = nb[1];
+      msg->normal.z = nb[2];
+      msg->has_normal = true;
+      msg->normal_yaw_std = static_cast<float>(
+        plateYawStd(pose, geom_, f, px_std, yaw_std_floor_));
       msg->robot_track_id = 0;
     }
     if (!msg) {return msg;}

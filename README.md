@@ -67,10 +67,16 @@ box path, as do low-confidence keypoints. A bad solve alone never drops a detect
 needs valid depth.
 
 **Flip ambiguity.** A small plane has two near-equal poses mirrored about the line of sight; at 1 px noise
-the lower-error pick is wrong 40–50% of the time. When the other solution also reprojects within
-`max_reproj_err_px` and its yaw differs by over 2σ, position is kept and `has_normal` is false. Don't widen
-σ instead: a flipped yaw would pass the tracker's gate. Resolving it needs a prior this node lacks, such as
-the 15° cant against gravity.
+the lower-error pick is wrong 40–50% of the time. The node publishes that pick anyway; `target_tracker`
+uses a normal only when its mirror doesn't fit the track. Resolving it here needs a prior this node lacks,
+such as the 15° cant against gravity.
+
+**Yaw std.** `normal_yaw_std` is the model std at the plate angle nearest head-on that the reading allows
+within 2σ, not at the measured angle: near head-on the measured angle is mostly noise, and its own std
+would trust the noisiest readings most ([#37](https://github.com/Thornbots/Realsense_ROI_Depth_Rectifier/issues/37)).
+At 3 m with 1 px keypoint noise, plates within about 35° of head-on get σ near π, so they carry no yaw;
+side panels near 70° get about 0.05 rad. The model counts the bar length's noise, since the bar spacing
+over the bar length gives cos(yaw).
 
 ### Depth-to-colour match
 
