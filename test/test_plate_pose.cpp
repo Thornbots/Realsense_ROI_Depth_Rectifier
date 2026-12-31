@@ -68,7 +68,8 @@ double bodyYaw(const cv::Vec3d & n_optical)
 
 struct Stats
 {
-  double rms_yaw_deg, median_yaw_deg, oracle_median_deg, flip_frac, rms_pos_m, range_rms_m;
+  double rms_yaw_deg, median_yaw_deg, oracle_median_deg, flip_frac, rms_pos_m;
+  double range_rms_m, range_bias_m;
   double model_yaw_std_deg, published_frac, covered_frac;
   int ok;
 };
@@ -82,7 +83,7 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
   const double true_yaw = bodyYaw(outward(R));
   const auto clean = project(R, t);
   std::vector<double> yaw_err, oracle_err;
-  double pos2 = 0.0, z2 = 0.0;
+  double pos2 = 0.0, z2 = 0.0, z1 = 0.0;
   int flips = 0, covered = 0, published = 0;
   for (int k = 0; k < n; ++k) {
     auto px = clean;
@@ -102,6 +103,7 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
       if (std::abs(e) <= 3.0 * sd) {++covered;}
     }
     pos2 += std::pow(cv::norm(pose.t - t), 2);
+    z1 += pose.t[2] - range;
     z2 += std::pow(pose.t[2] - range, 2);
   }
   Stats s{};
@@ -120,6 +122,7 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
   s.flip_frac = static_cast<double>(flips) / s.ok;
   s.rms_pos_m = std::sqrt(pos2 / s.ok);
   s.range_rms_m = std::sqrt(z2 / s.ok);
+  s.range_bias_m = z1 / s.ok;
   s.model_yaw_std_deg = deg(
     roi_depth_query::normalYawStd(t, outward(R), kGeom, kF, px_std, 0.0));
   return s;
@@ -167,10 +170,12 @@ TEST(PlatePose, NoisyYawAndPosition) {
         "%5.3f   %5.3f/%5.3f   | %5.1f    %4.2f\n",
         range, yaw_deg, s.rms_yaw_deg, s.median_yaw_deg, s.oracle_median_deg, s.flip_frac,
         s.rms_pos_m, s.range_rms_m, z_model, s.model_yaw_std_deg, s.covered_frac);
-      std::printf("        published normals %4.2f\n", s.published_frac);
+      std::printf("        published normals %4.2f, range bias %6.3f m\n",
+        s.published_frac, s.range_bias_m);
       EXPECT_GT(s.ok, 1900);
       EXPECT_LT(s.range_rms_m / z_model, 1.0);
       EXPECT_GT(s.range_rms_m / z_model, 0.65);
+      EXPECT_LT(std::abs(s.range_bias_m) / z_model, 0.7);
       EXPECT_GT(s.covered_frac, 0.9);
     }
   }

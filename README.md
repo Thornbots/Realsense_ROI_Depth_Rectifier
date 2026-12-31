@@ -88,9 +88,11 @@ sizes. `extrinsics.rotation` is 9 values column-major, `extrinsics.translation` 
 ## Constraints
 
 - `config/armor_geometry.yaml` must describe the rectangle through the deployed model's four keypoints, so change
-  it together with the model. Nothing detects a mismatch: the wrong rectangle still reprojects within
-  `max_reproj_err_px`, and the 3σ gate then drops the depth sample, not the PnP range. With 2027 LED panels and
-  the old 0.135 × 0.055 m values, range reads a third short. Any launch running keypoint mode must load this file.
+  it together with the model. Nothing reports a mismatch
+  ([#42](https://github.com/Thornbots/Realsense_ROI_Depth_Rectifier/issues/42)). The 3 px `max_reproj_err_px`
+  check rejects the wrong rectangle only up close: from about 0.8 m it passes, and the 3σ gate then drops the
+  depth sample, not the PnP range. With 2027 LED panels and the old 0.135 × 0.055 m values, range reads a third
+  short. Any launch running keypoint mode must load this file.
 - Keypoints must be in the panel's own order, TL, TR, BR, BL as seen from the front. Sorting them by image
   position is wrong once the panel rolls past about 37°.
 - `roi_depth_node.cpp` letterbox inverse must match `DnnImageEncoderNode` (one scale, padding split evenly,
