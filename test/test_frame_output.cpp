@@ -143,14 +143,14 @@ protected:
 TEST_P(FrameOutput, PublishesOncePerInput)
 {
   if (GetParam() == "exact") {GTEST_SKIP();}
-  send(1, true);  // No calibration.
+  send(1, true);
   calibrate();
-  send(2, true);  // No depth.
+  send(2, true);
   send_depth(3);
-  send(4, true);  // Stale depth.
-  send(3, false);  // No detections.
-  send(3, true, false);  // Detection outside the image.
-  send(3, true);  // Valid detection.
+  send(4, true);
+  send(3, false);
+  send(3, true, false);
+  send(3, true);
   ASSERT_EQ(received.size(), 6u);
   const int stamps[] = {1, 2, 4, 3, 3, 3};
   for (size_t i = 0; i < received.size(); ++i) {
@@ -181,7 +181,6 @@ TEST_P(FrameOutput, ExactSyncWaitsAndPreservesOrder)
   EXPECT_EQ(received[2].detections.size(), 1u);
 }
 
-// Keypoints trail depth by three frames, as from a detector, and one depth frame is lost.
 TEST_P(FrameOutput, ExactSyncRecoversFromOneMissingDepth)
 {
   if (GetParam() != "exact") {GTEST_SKIP();}
@@ -198,7 +197,6 @@ TEST_P(FrameOutput, ExactSyncRecoversFromOneMissingDepth)
   }
 }
 
-// Both queues overflow before calibration arrives.
 TEST_P(FrameOutput, ExactSyncRecoversFromLateCalibration)
 {
   if (GetParam() != "exact") {GTEST_SKIP();}
@@ -210,14 +208,12 @@ TEST_P(FrameOutput, ExactSyncRecoversFromLateCalibration)
   }
   ASSERT_EQ(received.size(), static_cast<size_t>(kLast));
   for (int i = 0; i < kLast; ++i) {
-    // The eight inputs still queued at calibration are answered with depth.
     const bool overflowed = i + 1 <= kCalibrated - kDelay - 8;
     EXPECT_EQ(received[i].header.stamp.sec, i + 1);
     EXPECT_EQ(received[i].detections.size(), overflowed ? 0u : 1u) << "stamp " << i + 1;
   }
 }
 
-// Colour pixel (500, 400) lies outside the cached 320x240 depth image.
 TEST_P(FrameOutput, IgnoresDepthOfAnotherSize)
 {
   box_x = 500; box_y = 480;
@@ -227,7 +223,7 @@ TEST_P(FrameOutput, IgnoresDepthOfAnotherSize)
   ASSERT_EQ(received.size(), 1u);
   EXPECT_EQ(received[0].header.stamp.sec, 1);
   EXPECT_TRUE(received[0].detections.empty());
-  send_depth(2);  // First compatible frame.
+  send_depth(2);
   send(2, true);
   ASSERT_EQ(received.size(), 2u);
   EXPECT_EQ(received[1].header.stamp.sec, 2);

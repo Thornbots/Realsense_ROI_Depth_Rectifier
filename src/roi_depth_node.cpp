@@ -12,69 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// roi_depth_node.cpp
-//
-// Efficiently computes the 3-D position of every YOLOv8 detection in the
-// camera body frame WITHOUT running rs2::align on the full frame.
-//
-// Driving callback is /detections_output (network image space, ALL
-// detections) -- depth is a cached resource, not the trigger. This fixes
-// three bugs the old /roi + onDepth design had: a stale cached ROI that
-// was never cleared, output stamped with the depth frame's time instead
-// of the detection's, and per-frame re-deprojection against whatever ROI
-// happened to be cached. See README.md for the full rationale.
-//
-// Parameters:
-//   center_sample_fraction (double, default 0.25):
-//     Only the inner (fraction) of each bbox dimension is sampled for depth.
-//   output_frame_id (string, default "camera"):
-//     frame_id written into the published PanelDetectionArray. Matches
-//     thornbots_pkg/urdf/sentry.urdf.xacro's "camera" link, whose local +X/+Y/+Z
-//     (forward/left/up) match the REP-103 conversion below -- NOT
-//     realsense-ros's own "camera_color_frame"/"camera_color_optical_frame",
-//     which exist outside the URDF's TF tree entirely.
-//   depth_max_age_s (double, default 0.05):
-//     Max |detection_stamp - depth_stamp| before a detection is dropped
-//     rather than paired with stale/future depth.
-//   max_detections (int, default 16):
-//     Cap on detections processed per callback (bounds worst-case CPU).
-//   network_width/height, color_width/height (int):
-//     Undo the DNN encoder's letterbox (uniform scale, centred zero
-//     padding; Isaac ROS 3.2 and 4.6 both do this) to map bboxes from
-//     network (TensorRT input) space to color image space.
-//   input_mode ("detections" | "armor_keypoints") and the keypoint pose
-//   parameters: README.md#parameters-roi_depth_node.
-//
-// Topics consumed:
-//   /camera/depth/image_rect_raw   (sensor_msgs/Image, 16UC1, cached only)
-//   /camera/depth/camera_info      (sensor_msgs/CameraInfo)
-//   /camera/color/camera_info      (sensor_msgs/CameraInfo)
-//   /detections_output             (vision_msgs/Detection2DArray, network space)
-//   or /cv/armor_keypoints         (ArmorKeypointsArray) when input_mode=armor_keypoints
-//   extrinsics arrive via parameter push from extrinsics_relay_node
-//
-// Topic published:
-//   /cv/panel_detections  (dji_serial_bridge/msg/PanelDetectionArray)
-//     One entry per input detection that had valid depth, in the same
-//     order. Corner order per entry: TL,TR,BR,BL. Units: metres.
-//
-// Method (per detection):
-//   1. Map bbox from network space to color space: subtract the letterbox
-//      padding, then divide by the uniform resize scale.
-//   2. Mean depth is sampled over the inner center_sample_fraction of the
-//      bbox from the depth pixels that reproject into it at their own range
-//      (depth_match.hpp; no full-frame align).
-//   3. The bbox centre and its 4 corners are deprojected at that same depth
-//      (planar-panel assumption) via rs2_deproject_pixel_to_point, which
-//      applies the full Brown-Conrady distortion model. bbox.center.theta
-//      rotation is not applied -- the upstream YOLOv8 boxes are axis-aligned.
-//   4. Each resulting point is converted from the librealsense optical frame
-//      (X right, Y down, Z forward) to the ROS REP-103 sensor body frame:
-//        ros.x =  rs.z   (forward)
-//        ros.y = -rs.x   (left)
-//        ros.z = -rs.y   (up)
-//   Keypoint mode replaces 3-4 with a plate pose solve: README.md#keypoint-plate-pose.
-
 #include <librealsense2/rsutil.h>
 
 #include <algorithm>
@@ -118,7 +55,6 @@ public:
   explicit RoiDepthNode(const rclcpp::NodeOptions & opts = rclcpp::NodeOptions())
   : Node("roi_depth_node", opts)
   {
-    // ── parameters ──────────────────────────────────────────────────────
     depth_ns_ = declare_parameter<std::string>("depth_ns", "/camera/depth");
     color_ns_ = declare_parameter<std::string>("color_ns", "/camera/color");
     output_frame_id_ = declare_parameter<std::string>(
@@ -136,9 +72,7 @@ public:
     network_h_ = declare_parameter<int>("network_height", 640);
     color_w_ = declare_parameter<int>("color_width", 640);
     color_h_ = declare_parameter<int>("color_height", 480);
-    // Same arithmetic as DnnImageEncoderNode: one scale for both axes,
-    // truncated resize size, padding split evenly (640x480 -> 640x640 puts
-    // 80 rows above and below).
+    // Must match DnnImageEncoderNode, truncation included. See README.md#constraints.
     const double s = std::min(
       static_cast<double>(network_w_) / color_w_, static_cast<double>(network_h_) / color_h_);
     const int resized_w = static_cast<int>(color_w_ * s);
@@ -154,8 +88,7 @@ public:
     }
     keypoints_topic_ = declare_parameter<std::string>("keypoints_topic", "/cv/armor_keypoints");
     exact_stamp_sync_ = declare_parameter<bool>("exact_stamp_sync", false);
-    // Defaults mirror config/armor_geometry.yaml; PLACEHOLDER small-armor
-    // values until the new dot-matrix panel CAD exists.
+    // PLACEHOLDER geometry, mirrored from config/armor_geometry.yaml.
     geom_.bar_spacing_m = declare_parameter<double>("plate.light_bar_spacing_m", 0.135);
     geom_.bar_length_m = declare_parameter<double>("plate.light_bar_length_m", 0.055);
     min_kp_conf_ = declare_parameter<double>("keypoint_min_confidence", 0.5);
@@ -178,7 +111,6 @@ public:
     rclcpp::QoS sensor_qos = rclcpp::SensorDataQoS();
     if (exact_stamp_sync_) {sensor_qos.reliable();}
 
-    // ── subscriptions ────────────────────────────────────────────────────
     depth_info_sub_ = create_subscription<sensor_msgs::msg::CameraInfo>(
       depth_ns_ + "/camera_info", sensor_qos,
       [this](sensor_msgs::msg::CameraInfo::ConstSharedPtr m) {
@@ -202,8 +134,7 @@ public:
         drainExact();
       });
 
-    // Extrinsics arrive via parameter push from extrinsics_relay_node. Empty
-    // means not supplied yet; malformed overrides and updates are rejected.
+    // Empty until extrinsics_relay_node sets them.
     extr_param_check_ = add_on_set_parameters_callback(&RoiDepthNode::checkExtrinsics);
     declare_parameter("extrinsics.rotation", std::vector<double>{});
     declare_parameter("extrinsics.translation", std::vector<double>{});
@@ -228,8 +159,6 @@ public:
         }
       });
 
-    // Depth is a cached resource only -- detections drive output. The last
-    // few frames are kept, since a detection arrives after later frames have.
     depth_sub_ = create_subscription<sensor_msgs::msg::Image>(
       depth_ns_ + "/image_rect_raw", sensor_qos,
       [this](sensor_msgs::msg::Image::ConstSharedPtr m) {
@@ -250,7 +179,6 @@ public:
         std::bind(&RoiDepthNode::onDetections, this, std::placeholders::_1));
     }
 
-    // ── publisher ────────────────────────────────────────────────────────
     panel_array_pub_ = create_publisher<dji_serial_bridge::msg::PanelDetectionArray>(
       "/cv/panel_detections", 10);
 
@@ -336,15 +264,12 @@ private:
   rs2_extrinsics depth_to_color_{};
   bool depth_intr_ready_{false}, color_intr_ready_{false}, extr_ready_{false};
 
-  // Snapshot of intrinsics used for the current LUT — compared against
-  // incoming camera_info to detect profile changes without full equality checks
-  // on the message itself.
   rs2_intrinsics lut_depth_intr_{}, lut_color_intr_{};
 
-  static constexpr size_t kDepthHistory = 8;  // ~130 ms at 60 Hz
+  static constexpr size_t kDepthHistory = 8;
   std::mutex depth_mutex_;
   std::deque<sensor_msgs::msg::Image::ConstSharedPtr> recent_depth_;
-  std::optional<builtin_interfaces::msg::Time> latest_depth_stamp_;  // last received
+  std::optional<builtin_interfaces::msg::Time> latest_depth_stamp_;
 
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr depth_info_sub_, color_info_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_sub_;
@@ -358,7 +283,7 @@ private:
   double depth_max_age_s_;
   int max_detections_;
   int network_w_, network_h_, color_w_, color_h_;
-  int pad_x_, pad_y_;          // letterbox padding, network px
+  int pad_x_, pad_y_;          // network px
   double scale_x_, scale_y_;   // color px per network px
 
   std::string input_mode_, keypoints_topic_;
@@ -367,12 +292,9 @@ private:
   PlateGeometry geom_{};
   double min_kp_conf_, kp_px_std_, max_reproj_px_, yaw_std_floor_;
   double depth_noise_base_m_, depth_noise_coeff_;
-  cv::Matx33d color_K_;   // colour camera_info K/D, for solvePnP (guarded by lut_mutex_)
+  cv::Matx33d color_K_;   // guarded by lut_mutex_, as is color_dist_
   cv::Mat color_dist_;
 
-  // Returns true if two rs2_intrinsics represent the same camera model
-  // (same resolution, focal length, principal point, and distortion).
-  // Used to detect actual profile changes vs. repeated identical publishes.
   static bool intrinsicsEqual(const rs2_intrinsics & a, const rs2_intrinsics & b)
   {
     if (a.width != b.width || a.height != b.height) {return false;}
@@ -383,10 +305,6 @@ private:
     return true;
   }
 
-  // Rebuild the LUT if any of the three inputs (depth intrinsics, color
-  // intrinsics, extrinsics) have changed since the last build.
-  // Called from every camera_info callback and from the extrinsics timer.
-  // Safe to call repeatedly — only does work when something actually changed.
   void tryBuildLut()
   {
     if (!depth_intr_ready_ || !color_intr_ready_) {return;}
@@ -398,7 +316,6 @@ private:
       return;
     }
 
-    // Skip rebuild if nothing has changed since the last build.
     if (lut_ready_ &&
       intrinsicsEqual(depth_intr_, lut_depth_intr_) &&
       intrinsicsEqual(color_intr_, lut_color_intr_))
@@ -422,25 +339,22 @@ private:
         "Building LUT: color %dx%d → depth %dx%d …", cw, ch, dw, dh);
     }
 
-    // Mark LUT invalid during rebuild so frames cannot use incomplete data
     lut_ready_ = false;
     matcher_.configure(depth_intr_, color_intr_, depth_to_color_);
 
-    // Snapshot the intrinsics used for this build so we can detect future changes
     lut_depth_intr_ = depth_intr_;
     lut_color_intr_ = color_intr_;
     lut_ready_ = true;
     RCLCPP_INFO(get_logger(), "LUT built: %dx%d entries.", dw, dh);
   }
 
-  // Mean depth over the inner center_sample_fraction of a colour-space box;
-  // nullopt for a nonfinite box, an empty clamped ROI or no valid samples.
+  // Colour-space box; nullopt when it holds no valid depth.
   std::optional<float> sampleDepth(
     float cx, float cy, double half_w, double half_h, const cv::Mat & D)
   {
     if (!std::isfinite(cx + cy + half_w + half_h)) {return std::nullopt;}
     double frac = std::clamp(center_sample_fraction_, 0.05, 1.0);
-    // Clamped before the cast: an int cannot hold every finite box edge.
+    // Clamp before the cast: an int cannot hold every finite box edge.
     const auto edge = [](double v, int size) {
         return static_cast<int>(std::clamp(std::round(v), -1.0, static_cast<double>(size)));
       };
@@ -473,8 +387,6 @@ private:
     return p;
   }
 
-  // Today's box path: centre + bbox corners deprojected at the sampled depth
-  // (planar, fronto-parallel). Colour-space box; has_normal stays false.
   std::optional<dji_serial_bridge::msg::PanelDetection>
   deprojectBox(float cx, float cy, double half_w, double half_h, const cv::Mat & D)
   {
@@ -482,8 +394,6 @@ private:
     if (!depth) {return std::nullopt;}
     const float mean_depth_m = *depth;
 
-    // See file header: optical (X right, Y down, Z forward) -> REP-103
-    // camera body frame (X forward, Y left, Z up).
     auto deprojectToRos = [&](float u, float v) {
         float px[2] = {u, v};
         float rs_pt[3];
@@ -498,7 +408,7 @@ private:
     msg.corners[3] = deprojectToRos(cx - half_w, cy + half_h);
     msg.center = deprojectToRos(cx, cy);
     msg.depth_m = mean_depth_m;
-    msg.robot_track_id = 0;          // ungrouped -- set later by target_selector.py
+    msg.robot_track_id = 0;
     msg.has_normal = false;
     return msg;
   }
@@ -532,9 +442,6 @@ private:
     return msg;
   }
 
-  // Keypoint path (README.md#keypoint-plate-pose): IPPE plate pose, range
-  // fused with sampled depth, PnP bearing kept. Any failed check falls back
-  // to deprojectBox with has_normal=false; a pose with no depth goes PnP-only.
   std::optional<dji_serial_bridge::msg::PanelDetection>
   deprojectKeypoints(const dji_serial_bridge::msg::ArmorKeypoints & det, const cv::Mat & D)
   {
@@ -575,13 +482,12 @@ private:
         const double sp = pnpRangeStd(
           z_pnp, f, geom_.bar_spacing_m, px_std,
           std::abs(pose.outwardNormalOptical().dot(cv::normalize(pose.t))));
-        // A sample off the plate (background past a narrow or oblique plate)
-        // disagrees beyond 3 sigma: keep the PnP range alone.
+        // Past 3 sigma the sample is off the plate (background): keep the PnP range alone.
         if (std::abs(*depth - z_pnp) <= 3.0 * std::hypot(sd, sp)) {
           z = fuseRange(*depth, sd, z_pnp, sp).z;
         }
       }
-      const cv::Vec3d t = pose.t * (z / z_pnp);  // PnP bearing, fused range
+      const cv::Vec3d t = pose.t * (z / z_pnp);
       const auto model = plateModelPoints(geom_);
       msg.emplace();
       for (int i = 0; i < 4; ++i) {
@@ -590,7 +496,6 @@ private:
       }
       msg->center = toPoint(opticalToBody(t));
       msg->depth_m = static_cast<float>(z);
-      // Position is kept either way; an unresolved flip withholds the normal.
       if (!plateYawAmbiguous(pose, geom_, f, px_std, yaw_std_floor_, max_reproj_px_)) {
         const cv::Vec3d nb = opticalToBody(pose.outwardNormalOptical());
         msg->normal.x = nb[0];
@@ -608,17 +513,10 @@ private:
     return msg;
   }
 
-  // Nearest cached depth frame of the calibrated size within depth_max_age_s,
-  // as 16UC1; nullptr when none (logged). The caller publishes an empty frame.
+  // nullptr when no cached frame of the calibrated size is within depth_max_age_s.
   cv_bridge::CvImageConstPtr depthFor(const builtin_interfaces::msg::Time & stamp)
   {
-    // The depth frame nearest the detection's stamp: pairing with the newest
-    // read a later frame, after the panel and the head had moved (sim aim test,
-    // 2026-09-29). depth_max_age_s_ still gates a stalled depth stream.
-    // Stamps are diffed as int64 ns, never via rclcpp::Time: it throws on a
-    // negative stamp and a wall-clock step can produce one (stamp_diff.hpp).
-    // Frames from another camera profile stay cached (their CameraInfo may
-    // still be on its way) but are never paired.
+    // Nearest stamp, not the newest frame: the panel and head have moved by then.
     uint32_t width, height;
     {std::lock_guard lk(lut_mutex_);
       width = lut_depth_intr_.width; height = lut_depth_intr_.height;}
@@ -653,7 +551,6 @@ private:
     }
   }
 
-  // Shared driving path for both input modes: one array per input frame.
   template<typename Dets, typename Fn>
   void publishFrame(const std_msgs::msg::Header & in, const Dets & dets, Fn deproject)
   {
@@ -673,21 +570,18 @@ private:
     for (std::size_t i = 0; i < n; ++i) {
       auto pd = deproject(dets[i], D);
       if (!pd || !isFinite(*pd)) {
-        continue;                   // one bad bbox doesn't drop the whole batch
+        continue;
       }
       pd->header.stamp = out.header.stamp;
       pd->header.frame_id = out.header.frame_id;
       out.detections.push_back(std::move(*pd));
     }
 
-    // Published every driving frame, including empty, so rate stays
-    // 1:1 with the input and downstream target-loss timeouts
-    // still fire on true detection loss.
+    // Publish empty frames too: downstream target-loss timeouts count on one array per input.
     panel_array_pub_->publish(out);
   }
 
-  // Keep the newest kDepthHistory frames, plus those queued keypoints still
-  // wait for (at most another kDepthHistory). Caller holds depth_mutex_.
+  // Caller holds depth_mutex_. Queued keypoints may still need frames past kDepthHistory.
   void evictDepth()
   {
     const auto unclaimed = [this](const auto & depth) {
@@ -706,7 +600,6 @@ private:
     recent_depth_.erase(std::find_if(recent_depth_.begin(), recent_depth_.end(), unclaimed));
   }
 
-  // Answer the oldest queued keypoints without depth, keeping output in order.
   void dropOldestKeypoints()
   {
     dji_serial_bridge::msg::PanelDetectionArray out;

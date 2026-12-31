@@ -12,15 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""
-Standalone depth test: D435i, extrinsics relay and roi_depth_node.
-
-Feed /detections_output (Detection2DArray, network space) separately.
-Depth alignment is off; roi_depth_node maps network boxes to colour space.
-Production uses both the YOLO launch and thornbots_pkg's auto.launch.py.
-See README.md's Launch section for the full robot pipeline recipe.
-"""
-
 import os
 
 from ament_index_python.packages import get_package_share_directory
@@ -37,10 +28,6 @@ def generate_launch_description():
         'launch', 'rs_launch.py'
     )
 
-    # realsense-ros 4.56 publishes node-private topics (~/color/...), and
-    # rs_launch.py defaults camera_namespace and camera_name to "camera", so
-    # topics would land under /camera/camera/. camera_namespace:='' below
-    # gives a single /camera prefix, matching depth_ns/color_ns.
     extrinsics_topic = '/camera/extrinsics/depth_to_color'
 
     launch_args = [
@@ -61,21 +48,16 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(rs_launch),
         launch_arguments={
             'camera_namespace': '',
-            # ---------- keep alignment OFF ----------
             'align_depth.enable': 'false',
-            # publish extrinsics so the LUT can be exact
             'publish_tf': 'true',
-            # usual streams
             'enable_depth': 'true',
             'enable_color': 'true',
-            # tune to your use-case
             'depth_module.depth_profile': '640x480x60',
             'rgb_camera.color_profile':   '640x480x60',
         }.items(),
     )
 
-    # Required: without this, roi_depth_node waits forever for extrinsics and
-    # never builds its LUT, so it silently never publishes /cv/panel_detections.
+    # Required: without extrinsics roi_depth_node publishes only empty arrays.
     extrinsics_relay = Node(
         package='roi_depth_query',
         executable='extrinsics_relay_node',
@@ -89,10 +71,6 @@ def generate_launch_description():
 
     roi_depth = Node(
         package='roi_depth_query',
-        # NOTE: the composable-node macro names the standalone executable
-        # "roi_depth_node_exe" (see CMakeLists.txt EXECUTABLE arg) — the
-        # library/plugin target itself is "roi_depth_node", but that is not
-        # an installed binary you can `ros2 run`.
         executable='roi_depth_node_exe',
         name='roi_depth_node',
         output='screen',
@@ -100,7 +78,7 @@ def generate_launch_description():
             'input_mode':        LaunchConfiguration('input_mode'),
             'depth_ns':          '/camera/depth',
             'color_ns':          '/camera/color',
-            'depth_scale':       0.001,   # D435i Z16 default (mm -> m)
+            'depth_scale':       0.001,   # Z16 to metres
             'min_depth_m':       0.1,
             'max_depth_m':       10.0,
             'detections_topic':  LaunchConfiguration('detections_topic'),

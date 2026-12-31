@@ -48,7 +48,7 @@ std::string number(double value)
 }
 struct Factors
 {
-  int id = -1;  // -1: no supported label; the box path drops it, so never picked
+  int id = -1;  // -1: unsupported label, never picked
   double confidence = 0, centrality = 0, score = 0;
   bool priority = false, excluded = false, eligible = false;
 };

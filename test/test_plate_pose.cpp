@@ -29,8 +29,8 @@ using roi_depth_query::opticalToBody;
 
 namespace
 {
-constexpr double kF = 615.0;  // D435 colour 640x480, approximately
-constexpr double kGate = 3.0;  // max_reproj_err_px default
+constexpr double kF = 615.0;
+constexpr double kGate = 3.0;  // px
 const PlateGeometry kGeom{0.135, 0.055};
 const cv::Matx33d kK(kF, 0, 320, 0, kF, 240, 0, 0, 1);
 const cv::Mat kNoDist = cv::Mat::zeros(1, 5, CV_64F);
@@ -40,8 +40,7 @@ double deg(double r) {return r * 180.0 / M_PI;}
 double rad(double d) {return d * M_PI / 180.0;}
 double wrap(double a) {return std::atan2(std::sin(a), std::cos(a));}
 
-// Plate at optical t, yawed by yaw (about optical -Y, i.e. body up) relative
-// to facing the camera, outward normal tilted up by cant (the 15 deg rule).
+// yaw about optical -Y (body up); cant tilts the outward normal up.
 cv::Matx33d plateRotation(double yaw, double cant)
 {
   const double cy = std::cos(yaw), sy = std::sin(yaw), cc = std::cos(-cant), sc = std::sin(-cant);
@@ -70,7 +69,7 @@ double bodyYaw(const cv::Vec3d & n_optical)
 struct Stats
 {
   double rms_yaw_deg, median_yaw_deg, oracle_median_deg, flip_frac, rms_pos_m, range_std_m;
-  double model_yaw_std_deg, published_frac, covered_frac;  // covered: |err| <= 3 * reported yaw std
+  double model_yaw_std_deg, published_frac, covered_frac;
   int ok;
 };
 
@@ -94,11 +93,9 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
     if (!pose.ok) {continue;}
     const double e = wrap(bodyYaw(pose.outwardNormalOptical()) - true_yaw);
     yaw_err.push_back(std::abs(e));
-    // Flipped: the rejected IPPE solution was closer to the truth.
     const double e_alt = std::abs(wrap(bodyYaw(pose.alt_normal_optical) - true_yaw));
     if (e_alt < std::abs(e)) {++flips;}
     oracle_err.push_back(std::min(e_alt, std::abs(e)));
-    // Normals the node would publish (unresolved flips withheld).
     if (!roi_depth_query::plateYawAmbiguous(pose, kGeom, kF, px_std, 0.03, kGate)) {
       ++published;
       const double sd = roi_depth_query::plateYawStd(pose, kGeom, kF, px_std, 0.03);
@@ -132,14 +129,12 @@ Stats monteCarlo(double range, double yaw, double cant, double px_std, int n, un
 }  // namespace
 
 TEST(PlatePose, OpticalToBodyIsRep103) {
-  const cv::Vec3d b = opticalToBody({1.0, 2.0, 3.0});  // right, down, forward
-  EXPECT_DOUBLE_EQ(b[0], 3.0);   // forward
-  EXPECT_DOUBLE_EQ(b[1], -1.0);  // left
-  EXPECT_DOUBLE_EQ(b[2], -2.0);  // up
-  // A plate facing the camera has its outward normal pointing back at it.
+  const cv::Vec3d b = opticalToBody({1.0, 2.0, 3.0});
+  EXPECT_DOUBLE_EQ(b[0], 3.0);
+  EXPECT_DOUBLE_EQ(b[1], -1.0);
+  EXPECT_DOUBLE_EQ(b[2], -2.0);
   const cv::Vec3d n = opticalToBody(outward(plateRotation(0.0, 0.0)));
   EXPECT_NEAR(n[0], -1.0, 1e-12);
-  // The cant tilts the outward normal up in body frame.
   EXPECT_GT(opticalToBody(outward(plateRotation(0.0, rad(15))))[2], 0.2);
 }
 
@@ -157,7 +152,6 @@ TEST(PlatePose, NoiseFreeRecoversPose) {
   }
 }
 
-// 1 px keypoint noise, 15 deg cant. Prints the table quoted in the README.
 TEST(PlatePose, NoisyYawAndPosition) {
   std::printf(
     "range yaw | rms_yaw med_yaw oracle_med flip | rms_pos z_std mc/model | "
@@ -165,7 +159,7 @@ TEST(PlatePose, NoisyYawAndPosition) {
   for (double yaw_deg : {0.0, 30.0}) {
     for (double range : {2.0, 4.0, 6.0}) {
       const auto s = monteCarlo(range, rad(yaw_deg), rad(15), 1.0, 2000, 7);
-      const cv::Vec3d t(0.3, 0.1, range);  // as in monteCarlo
+      const cv::Vec3d t(0.3, 0.1, range);
       const double cos_view = std::abs(outward(plateRotation(rad(yaw_deg), rad(15))).dot(
           cv::normalize(t)));
       const double z_model =
@@ -177,9 +171,7 @@ TEST(PlatePose, NoisyYawAndPosition) {
         s.rms_pos_m, s.range_std_m, z_model, s.model_yaw_std_deg, s.covered_frac);
       std::printf("        published normals %4.2f\n", s.published_frac);
       EXPECT_GT(s.ok, 1900);
-      // PnP range noise follows the model within 30%.
       EXPECT_NEAR(s.range_std_m / z_model, 1.0, 0.3);
-      // On published normals the reported std covers the actual error.
       EXPECT_GT(s.covered_frac, 0.9);
     }
   }
@@ -190,11 +182,9 @@ TEST(PlatePose, FusionWeights) {
   EXPECT_NEAR(eq.z, 4.2, 1e-12);
   EXPECT_NEAR(eq.w_depth, 0.5, 1e-12);
   EXPECT_NEAR(eq.std, 0.2 / std::sqrt(2.0), 1e-12);
-  // Depth twice as noisy: weight 1/4 : 1 -> 0.2.
   const auto dn = roi_depth_query::fuseRange(4.0, 0.4, 5.0, 0.2);
   EXPECT_NEAR(dn.w_depth, 0.2, 1e-12);
   EXPECT_NEAR(dn.z, 4.8, 1e-12);
-  // Models: depth grows as base + k z^2, PnP as z^2 / (f L).
   EXPECT_NEAR(roi_depth_query::depthRangeStd(4.0, 0.03, 0.01), 0.19, 1e-12);
   EXPECT_NEAR(
     roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0), std::sqrt(2.0) * 16.0 / 83.025, 1e-12);
@@ -229,7 +219,7 @@ TEST(PlatePose, YawStdModel) {
   const auto n0 = outward(plateRotation(0.0, 0.0));
   const double s30 = roi_depth_query::normalYawStd(t, n30, kGeom, kF, 1.0, 0.0);
   const double s0 = roi_depth_query::normalYawStd(t, n0, kGeom, kF, 1.0, 0.0);
-  EXPECT_LT(s30, s0);  // frontal yaw is the worst determined
+  EXPECT_LT(s30, s0);
   EXPECT_NEAR(s30, 1.0 / (kF * kGeom.bar_spacing_m * 0.5 / 4.0), 0.02);
   EXPECT_DOUBLE_EQ(roi_depth_query::normalYawStd(t, n30, kGeom, kF, 1.0, 0.5), 0.5);
 }
@@ -237,7 +227,6 @@ TEST(PlatePose, YawStdModel) {
 TEST(PlatePose, DegenerateRejected) {
   const cv::Vec3d t(0.0, 0.0, 3.0);
   const cv::Matx33d R = plateRotation(rad(20), rad(15));
-  // Left/right swapped: the plate is seen from behind.
   auto px = project(R, t);
   std::swap(px[0], px[1]);
   std::swap(px[2], px[3]);
@@ -245,14 +234,12 @@ TEST(PlatePose, DegenerateRejected) {
   EXPECT_FALSE(pose.ok);
   EXPECT_EQ(pose.reject, "normal faces away from camera");
 
-  // One keypoint 25 px off: no plane pose reprojects within 2 px.
   px = project(R, t);
   px[2].x += 25.0;
   pose = roi_depth_query::solvePlatePose(px, kGeom, kK, kNoDist, 2.0);
   EXPECT_FALSE(pose.ok);
   EXPECT_EQ(pose.reject, "reprojection error too large");
 
-  // All four on one line.
   px = {cv::Point2d(300, 240), cv::Point2d(310, 240), cv::Point2d(320, 240), cv::Point2d(330, 240)};
   EXPECT_FALSE(roi_depth_query::solvePlatePose(px, kGeom, kK, kNoDist, 2.0).ok);
 }

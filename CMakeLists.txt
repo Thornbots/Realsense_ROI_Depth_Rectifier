@@ -23,7 +23,6 @@ find_package(rcl_interfaces REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(dji_serial_bridge REQUIRED)
 
-# ── roi_depth_node (composable) ──────────────────────────────────────────────
 add_library(roi_depth_node SHARED
   src/roi_depth_node.cpp src/plate_pose.cpp src/depth_match.cpp)
 target_include_directories(roi_depth_node PRIVATE src)
@@ -39,7 +38,6 @@ rclcpp_components_register_node(roi_depth_node
   PLUGIN "roi_depth_query::RoiDepthNode"
   EXECUTABLE roi_depth_node_exe)
 
-# ── extrinsics_relay_node (standalone executable) ────────────────────────────
 add_executable(extrinsics_relay_node src/extrinsics_relay_node.cpp)
 ament_target_dependencies(extrinsics_relay_node
   rclcpp realsense2_camera_msgs rcl_interfaces)
@@ -50,7 +48,6 @@ ament_target_dependencies(detection_picker_visualizer
 target_link_libraries(detection_picker_visualizer ${OpenCV_LIBS})
 target_include_directories(detection_picker_visualizer PRIVATE ${OpenCV_INCLUDE_DIRS})
 
-# ── install ──────────────────────────────────────────────────────────────────
 install(TARGETS
     roi_depth_node
     extrinsics_relay_node
@@ -63,9 +60,7 @@ install(DIRECTORY launch config
   DESTINATION share/${PROJECT_NAME}
   OPTIONAL)
 
-# ── Tests ──────────────────────────────────────────────────────────
 if(BUILD_TESTING)
-  # Model GoogleTest macros explicitly while analyzing every existing source file.
   find_package(ament_cmake_cppcheck REQUIRED)
   ament_cppcheck(LIBRARIES googletest INCLUDE_DIRS src)
   list(APPEND AMENT_LINT_AUTO_EXCLUDE ament_cmake_cppcheck)
@@ -95,7 +90,6 @@ if(BUILD_TESTING)
   target_compile_definitions(test_detection_picker_visualizer PRIVATE
     VISUALIZER_EXECUTABLE="$<TARGET_FILE:detection_picker_visualizer>")
   add_dependencies(test_detection_picker_visualizer detection_picker_visualizer)
-  # Pure OpenCV geometry: no rclcpp, no librealsense.
   ament_add_gtest(test_plate_pose test/test_plate_pose.cpp src/plate_pose.cpp)
   target_include_directories(test_plate_pose PRIVATE src ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(test_plate_pose ${OpenCV_LIBS})

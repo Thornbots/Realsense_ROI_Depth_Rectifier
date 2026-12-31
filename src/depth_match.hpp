@@ -24,22 +24,17 @@
 namespace roi_depth_query
 {
 
-// R^T, -R^T t. rs2_extrinsics is column-major: R(i, j) = rotation[j * 3 + i].
+// rs2_extrinsics is column-major: R(i, j) = rotation[j * 3 + i].
 rs2_extrinsics invertExtrinsics(const rs2_extrinsics & e);
 
-// Finds the depth pixels a colour box sees by reprojecting each candidate at
-// its own measured range. Design and cost: README.md#depth-to-colour-match.
 class DepthMatcher
 {
 public:
-  // Precomputes one ray per depth pixel; call when a calibration input changes.
   void configure(
     const rs2_intrinsics & depth, const rs2_intrinsics & color,
     const rs2_extrinsics & depth_to_color);
 
-  // Mean optical depth (colour frame, metres) of the surface visible in roi
-  // (colour px, inside the image); nullopt when no valid depth lands there.
-  // Any depth image but 16UC1 at the configured size is refused (nullopt).
+  // Metres in the colour frame; roi is in colour px. nullopt when no valid depth lands there.
   std::optional<float> mean(
     const cv::Rect & roi, const cv::Mat & depth, float scale, float min_m, float max_m);
 
@@ -47,15 +42,15 @@ private:
   struct Hit
   {
     float z;
-    int x0, x1, y0, y1;  // covered grid cells, inclusive
+    int x0, x1, y0, y1;  // inclusive
   };
 
   cv::Rect searchRegion(const cv::Rect & roi, float min_m, float max_m) const;
 
   rs2_intrinsics depth_{}, color_{};
   rs2_extrinsics depth_to_color_{}, color_to_depth_{};
-  std::vector<cv::Vec3f> rays_;  // depth pixel ray at z = 1, colour axes
-  std::vector<float> front_;     // nearest surface per grid cell
+  std::vector<cv::Vec3f> rays_;  // at z = 1, colour axes
+  std::vector<float> front_;
   std::vector<Hit> hits_;
 };
 

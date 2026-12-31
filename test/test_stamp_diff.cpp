@@ -36,13 +36,11 @@ TEST(StampDiff, SameClock)
 
 TEST(StampDiff, Epoch1969Versus2026)
 {
-  // Boot clock (37 s) against the NTP-stepped clock (2026-10-03 13:13 UTC).
   EXPECT_NEAR(roi_depth_query::absStampDiffS(mk(1790946835), mk(37)), 1790946798.0, 1e-3);
 }
 
 TEST(StampDiff, NegativeSecDoesNotThrow)
 {
-  // This is the input that made rclcpp::Time(msg) throw.
   EXPECT_THROW(rclcpp::Time(mk(-5), RCL_ROS_TIME), std::runtime_error);
   double d = 0;
   EXPECT_NO_THROW(d = roi_depth_query::absStampDiffS(mk(-5), mk(1790946835)));

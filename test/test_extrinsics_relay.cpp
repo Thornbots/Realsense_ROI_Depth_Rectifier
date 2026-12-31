@@ -12,9 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Runs the installed relay executable against stub parameter servers, since
-// its exit code is part of the contract.
-
 #include <gtest/gtest.h>
 #include <signal.h>
 #include <spawn.h>
@@ -77,7 +74,6 @@ protected:
     target->declare_parameter("extrinsics.translation", Doubles(3, 0.0));
   }
 
-  // Spins the stubs until the relay exits; its exit code, or -1 if it does not.
   int exitCode(std::chrono::seconds limit)
   {
     const auto end = std::chrono::steady_clock::now() + limit;
@@ -104,7 +100,7 @@ protected:
 TEST_F(Relay, ForwardsToTargetStartedAfterSixSeconds)
 {
   start(30.0);
-  EXPECT_EQ(exitCode(6s), -1);  // Still trying.
+  EXPECT_EQ(exitCode(6s), -1);
   makeTarget();
   executor.add_node(target);
   EXPECT_EQ(exitCode(20s), 0);
@@ -112,7 +108,6 @@ TEST_F(Relay, ForwardsToTargetStartedAfterSixSeconds)
   EXPECT_EQ(param("extrinsics.translation"), (Doubles{0.5, 0.25, 0.125}));
 }
 
-// Service discovered but not served: the container is still loading nodes.
 TEST_F(Relay, RetriesTargetThatDoesNotAnswerYet)
 {
   makeTarget();

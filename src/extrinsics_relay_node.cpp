@@ -12,22 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// extrinsics_relay_node.cpp
-//
-// One-shot node: keeps the first realsense extrinsics sample and sets
-// extrinsics.rotation / extrinsics.translation together on roi_depth_node
-// (set_parameters_atomically), retrying until it answers. Exits 0 once both
-// are accepted, 1 if they are rejected or forward_timeout_s runs out.
-//
-// QoS: realsense-ros 4.56 publishes the extrinsics once, latched
-// (reliable, TRANSIENT_LOCAL), so this node subscribes TRANSIENT_LOCAL to
-// get the sample whenever it starts. realsense-ros 4.51.1-isaac (Humble)
-// republished it VOLATILE under IPC, which this subscriber would not match.
-//
-// Topic: default /extrinsics/depth_to_color, where
-// isaac_ros_yolov8_realsense.launch.py remaps it. realsense-ros itself
-// publishes ~/extrinsics/depth_to_color (/<ns>/<camera_name>/...).
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -59,9 +43,7 @@ SetAtomically::Request::SharedPtr makeRequest(const Extrinsics & msg)
   return request;
 }
 
-// Each attempt waits for the service, then for its answer: 1 s, doubling to
-// 8 s. The target may be visible but silent while its container is still
-// loading other nodes. An interrupt (launch shutting down) is not a failure.
+// The target may be visible but silent while its container is still loading.
 int forward(
   const rclcpp::Node::SharedPtr & node, rclcpp::Executor & executor,
   const std::string & target, const Extrinsics & msg, double timeout_s)
@@ -120,11 +102,11 @@ int main(int argc, char ** argv)
     const auto topic = node->declare_parameter<std::string>(
       "extrinsics_topic", "/extrinsics/depth_to_color");
     const auto target = node->declare_parameter<std::string>("target_node", "/roi_depth_node");
-    // Long by default: a first run builds the TensorRT engine in the same container.
+    // Long: a first run builds the TensorRT engine in the same container.
     const double timeout_s = node->declare_parameter<double>("forward_timeout_s", 300.0);
 
     Extrinsics::ConstSharedPtr sample;
-    // Latched publisher: see the QoS note at the top of this file.
+    // Must stay transient_local: realsense-ros publishes the extrinsics once.
     const auto sub = node->create_subscription<Extrinsics>(
       topic, rclcpp::QoS(1).reliable().transient_local(),
       [&sample](Extrinsics::ConstSharedPtr msg) {if (!sample) {sample = msg;}});

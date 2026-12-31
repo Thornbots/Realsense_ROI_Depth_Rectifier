@@ -54,7 +54,6 @@ PlatePose solvePlatePose(
     out.reject = "no IPPE solution";
     return out;
   }
-  // OpenCV sorts IPPE solutions by error already; do not rely on it.
   std::size_t best = 0;
   for (std::size_t i = 1; i < errs.size(); ++i) {
     if (errs[i] < errs[best]) {best = i;}
@@ -101,13 +100,12 @@ double normalYawStd(
   const cv::Vec3d & t_optical, const cv::Vec3d & n_optical, const PlateGeometry & g,
   double f_px, double px_std, double floor_rad)
 {
-  // theta: plate yaw relative to the line of sight, in the body horizontal plane.
+  // Relative to the line of sight, in the body horizontal plane.
   const cv::Vec3d ray = opticalToBody(t_optical);
   const cv::Vec3d n = opticalToBody(n_optical);
   const double theta = std::atan2(n[1], n[0]) - std::atan2(-ray[1], -ray[0]);
   const double z = cv::norm(t_optical);
   const double W = g.bar_spacing_m, H = g.bar_length_m;
-  // d(bar length difference)/dtheta, var 4 sigma^2; d(width)/dtheta, var sigma^2.
   const double d_persp = f_px * H * W * std::cos(theta) / (z * z);
   const double d_width = f_px * W * std::sin(theta) / z;
   const double s2 = px_std * px_std;
