@@ -37,7 +37,7 @@ namespace
 {
 constexpr double kF = 600.0, kCx = 320.0, kCy = 240.0;
 constexpr double kU = 400.0, kV = 200.0;  // plate centre, colour px
-constexpr double kPlate = 0.135, kBar = 0.055;
+constexpr double kPlate = 0.131, kBar = 0.055;
 
 struct Scene
 {

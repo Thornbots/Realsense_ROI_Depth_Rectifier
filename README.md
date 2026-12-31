@@ -80,7 +80,7 @@ spacing over the bar length gives cos(yaw). At 3 m with 1 px of real noise, the 
 from head-on, so those plates carry no yaw; it is about 0.35 rad at 60° and 0.2 at 70°. Single readings
 scatter around those medians, more with more noise. If the real noise is above what the model assumes, σ
 is too small and the tracker trusts noisy normals, which is why `target_tracker` ships with them off. The
-0.135 × 0.055 m panel is short, so its cos(yaw) is noisy: in sim, 2 px assumed only holds up to 1.5 px of
+0.131 × 0.055 m panel is short, so its cos(yaw) is noisy: in sim, 2 px assumed only holds up to 1.5 px of
 real noise, and 3 px holds up to 2 px ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
 `ros2 param set` changes it at once.
 
@@ -99,14 +99,14 @@ sizes. `extrinsics.rotation` is 9 values column-major, `extrinsics.translation` 
 
 ## Constraints
 
-- `config/armor_geometry.yaml` holds **placeholder** plate dimensions (the old small armor) until the new
-  dot-matrix panel's CAD exists
-  ([context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits)). Don't trust PnP range
-  or normals before then. Any launch running keypoint mode must load this file. A wrong size looks like a
-  turn or a range error, and the reprojection error stays under 0.05 px, so the node can't tell. The
-  sentry CAD's lit strips are about 0.1315 × 0.055 m: against 0.135 × 0.055, a still panel at 3 m reads
-  23° at 20° and PnP range is up to 3% long. If they were 0.1309 × 0.0596, head-on would read 22° and
-  range 4-8% short. Check the bars against this file ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
+- `config/armor_geometry.yaml` holds the old sticker panel's lit strips, 0.131 × 0.055 m, measured from
+  the AM02 / sentry CAD and not yet checked on a robot
+  ([context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits)). LED panels need
+  their own size unless the model marks both panels the same way. Any launch running keypoint mode must
+  load this file. A wrong size looks like a turn or a range error, and the reprojection error stays under
+  0.05 px, so the node can't tell: at 3 m, 0.135 m set against 0.1315 m strips reads 23° at 20° and PnP
+  range up to 3% long, and 0.135 × 0.055 against 0.1309 × 0.0596 reads 22° head-on and range 4-8%
+  short ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
 - `roi_depth_node.cpp` letterbox inverse must match `DnnImageEncoderNode` (one scale, padding split evenly,
   truncated resize). An error here or in the [axis conversion](#coordinate-convention) gives plausible but
   misaimed points.

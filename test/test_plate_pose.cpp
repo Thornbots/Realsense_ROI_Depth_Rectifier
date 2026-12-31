@@ -32,7 +32,7 @@ namespace
 {
 constexpr double kF = 615.0;
 constexpr double kGate = 3.0;  // px
-const PlateGeometry kGeom{0.135, 0.055};
+const PlateGeometry kGeom{0.131, 0.055};
 constexpr double kDefaultYawPxStd = 3.0;  // roi_depth_node's normal_yaw_px_std
 const cv::Matx33d kK(kF, 0, 320, 0, kF, 240, 0, 0, 1);
 const cv::Mat kNoDist = cv::Mat::zeros(1, 5, CV_64F);
@@ -184,10 +184,10 @@ TEST(PlatePose, FusionWeights) {
   EXPECT_NEAR(dn.z, 4.8, 1e-12);
   EXPECT_NEAR(roi_depth_query::depthRangeStd(4.0, 0.03, 0.01), 0.19, 1e-12);
   EXPECT_NEAR(
-    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0), std::sqrt(2.0) * 16.0 / 83.025, 1e-12);
+    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.131, 1.0), std::sqrt(2.0) * 16.0 / 80.565, 1e-12);
   EXPECT_NEAR(
-    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0, 0.5),
-    2.0 * roi_depth_query::pnpRangeStd(4.0, 615.0, 0.135, 1.0), 1e-12);
+    roi_depth_query::pnpRangeStd(4.0, 615.0, 0.131, 1.0, 0.5),
+    2.0 * roi_depth_query::pnpRangeStd(4.0, 615.0, 0.131, 1.0), 1e-12);
 }
 
 TEST(PlatePose, AcceptedNoiseFusesFinite) {

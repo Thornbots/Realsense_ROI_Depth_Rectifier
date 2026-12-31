@@ -89,8 +89,8 @@ public:
     }
     keypoints_topic_ = declare_parameter<std::string>("keypoints_topic", "/cv/armor_keypoints");
     exact_stamp_sync_ = declare_parameter<bool>("exact_stamp_sync", false);
-    // PLACEHOLDER geometry, mirrored from config/armor_geometry.yaml.
-    geom_.bar_spacing_m = declare_parameter<double>("plate.light_bar_spacing_m", 0.135);
+    // Mirrors config/armor_geometry.yaml.
+    geom_.bar_spacing_m = declare_parameter<double>("plate.light_bar_spacing_m", 0.131);
     geom_.bar_length_m = declare_parameter<double>("plate.light_bar_length_m", 0.055);
     min_kp_conf_ = declare_parameter<double>("keypoint_min_confidence", 0.5);
     kp_px_std_ = declare_parameter<double>("keypoint_px_std", 1.0);
@@ -216,8 +216,8 @@ public:
       max_detections_);
     if (input_mode_ == "armor_keypoints") {
       RCLCPP_INFO(
-        get_logger(), "  plate light bars: spacing %.3f m, length %.3f m (PLACEHOLDER until new "
-        "panel CAD)", geom_.bar_spacing_m, geom_.bar_length_m);
+        get_logger(), "  plate light bars: spacing %.3f m, length %.3f m",
+        geom_.bar_spacing_m, geom_.bar_length_m);
     }
   }
 
