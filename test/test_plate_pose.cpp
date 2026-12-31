@@ -23,6 +23,7 @@
 
 #include <opencv2/calib3d.hpp>
 
+#include "armor_geometry_yaml.hpp"
 #include "plate_pose.hpp"
 
 using roi_depth_query::PlateGeometry;
@@ -32,8 +33,9 @@ namespace
 {
 constexpr double kF = 615.0;
 constexpr double kGate = 3.0;  // px
-const PlateGeometry kGeom{0.131, 0.055};
-constexpr double kDefaultYawPxStd = 3.0;  // roi_depth_node's normal_yaw_px_std
+const PlateGeometry kGeom{
+  armorGeometryValue("plate.light_bar_spacing_m"), armorGeometryValue("plate.light_bar_length_m")};
+const double kShippedYawPxStd = armorGeometryValue("normal_yaw_px_std");
 const cv::Matx33d kK(kF, 0, 320, 0, kF, 240, 0, 0, 1);
 const cv::Mat kNoDist = cv::Mat::zeros(1, 5, CV_64F);
 
@@ -260,7 +262,7 @@ Readings yawReadings(double range, double yaw_deg, double px_std, double assumed
 
 TEST(PlatePose, HeadOnReadingsAreNotTrustedWhateverTheirNoise) {
   for (double px_std : {1.0, 2.0}) {
-    const auto r = yawReadings(3.0, 0.0, px_std, kDefaultYawPxStd);
+    const auto r = yawReadings(3.0, 0.0, px_std, kShippedYawPxStd);
     EXPECT_LT(r.trusted_frac, 0.005) << px_std;
     EXPECT_GT(r.covered_frac, 0.98) << px_std;
   }

@@ -151,11 +151,15 @@ public:
           if (!(std::isfinite(v) && v > 0.0)) {
             result.successful = false;
             result.reason = "normal_yaw_px_std must be positive and finite";
-          } else {
-            yaw_px_std_ = v;
           }
         }
         return result;
+      });
+    yaw_px_apply_ = add_post_set_parameters_callback(
+      [this](const std::vector<rclcpp::Parameter> & params) {
+        for (const auto & p : params) {
+          if (p.get_name() == "normal_yaw_px_std") {yaw_px_std_ = p.as_double();}
+        }
       });
     declare_parameter("extrinsics.rotation", std::vector<double>{});
     declare_parameter("extrinsics.translation", std::vector<double>{});
@@ -277,6 +281,7 @@ private:
   rclcpp::TimerBase::SharedPtr extr_param_timer_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr extr_param_check_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr yaw_px_check_;
+  rclcpp::node_interfaces::PostSetParametersCallbackHandle::SharedPtr yaw_px_apply_;
 
   DepthMatcher matcher_;  // guarded by lut_mutex_, as is everything it is built from
   std::mutex lut_mutex_;

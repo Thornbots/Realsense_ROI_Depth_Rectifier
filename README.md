@@ -79,10 +79,11 @@ The model assumes `normal_yaw_px_std` of corner noise (3 px in `armor_geometry.y
 spacing over the bar length gives cos(yaw). At 3 m with 1 px of real noise, the median σ is π up to 45°
 from head-on, so those plates carry no yaw; it is about 0.35 rad at 60° and 0.2 at 70°. Single readings
 scatter around those medians, more with more noise. If the real noise is above what the model assumes, σ
-is too small and the tracker trusts noisy normals, which is why `target_tracker` ships with them off. The
+is too small and the tracker trusts noisy normals; PLATE-yaw says when to turn them off in `target_tracker`. The
 0.131 × 0.055 m panel is short, so its cos(yaw) is noisy: in sim, 2 px assumed only holds up to 1.5 px of
 real noise, and 3 px holds up to 2 px ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
-`ros2 param set` changes it at once.
+`ros2 param set /roi_depth_node normal_yaw_px_std 2.0` changes it at once; write `2.0`, as `2` is an integer
+and is rejected.
 
 ### Depth-to-colour match
 

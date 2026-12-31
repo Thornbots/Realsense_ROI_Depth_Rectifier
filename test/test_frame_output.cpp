@@ -14,7 +14,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -28,6 +30,8 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
 
+#include "armor_geometry_yaml.hpp"
+#include "plate_pose.hpp"
 #include "roi_depth_node.hpp"
 
 using namespace std::chrono_literals;
@@ -126,6 +130,37 @@ protected:
     }
     depth->publish(msg);
     spin(100ms);
+  }
+
+  // A plate 3 m ahead, turned 70 degrees, as noise-free keypoints; returns them in colour px.
+  std::array<cv::Point2d, 4> send_turned_plate(int sec)
+  {
+    const double yaw = 70.0 * M_PI / 180.0, c = std::cos(yaw), s = std::sin(yaw);
+    const cv::Matx33d R(c, 0, s, 0, 1, 0, -s, 0, c);
+    const auto model = roi_depth_query::plateModelPoints(geometry());
+    dji_serial_bridge::msg::ArmorKeypointsArray msg;
+    msg.header.stamp.sec = sec;
+    dji_serial_bridge::msg::ArmorKeypoints d;
+    d.center_x = 320; d.center_y = 320; d.size_x = d.size_y = 40;
+    d.confidence = 0.9F; d.has_keypoints = true;
+    std::array<cv::Point2d, 4> px;
+    for (int i = 0; i < 4; ++i) {
+      const cv::Vec3d p = R * cv::Vec3d(model[i].x, model[i].y, model[i].z) + cv::Vec3d(0, 0, 3);
+      px[i] = {600.0 * p[0] / p[2] + 320.0, 600.0 * p[1] / p[2] + 240.0};
+      d.keypoints[i].x = px[i].x;
+      d.keypoints[i].y = px[i].y + 80.0;  // 640x480 letterboxed into 640x640
+      d.keypoints[i].z = 1.0F;
+    }
+    msg.detections.push_back(d);
+    keypoints->publish(msg);
+    spin(150ms);
+    return px;
+  }
+
+  roi_depth_query::PlateGeometry geometry() const
+  {
+    return {subject->get_parameter("plate.light_bar_spacing_m").as_double(),
+      subject->get_parameter("plate.light_bar_length_m").as_double()};
   }
 
   double box_x{320}, box_y{320};  // network px
@@ -283,6 +318,38 @@ TEST(Extrinsics, MalformedUpdateKeepsBothUnset)
     node->set_parameters_atomically(
       {{"extrinsics.rotation", kIdentity},
         {"extrinsics.translation", Doubles{0.015, 0, 0}}}).successful);
+}
+
+TEST_P(FrameOutput, NormalYawStdFollowsNormalYawPxStdWhileRunning)
+{
+  if (GetParam() != "armor_keypoints") {GTEST_SKIP();}
+  calibrate();
+  send_depth(1);
+  const cv::Matx33d K(600, 0, 320, 0, 600, 240, 0, 0, 1);
+  for (const double px_std : {3.0, 1.5}) {
+    ASSERT_TRUE(subject->set_parameter({"normal_yaw_px_std", px_std}).successful);
+    const auto px = send_turned_plate(1);
+    ASSERT_FALSE(received.empty());
+    ASSERT_EQ(received.back().detections.size(), 1u);
+    const auto & d = received.back().detections[0];
+    ASSERT_TRUE(d.has_normal);
+    const auto pose = roi_depth_query::solvePlatePose(
+      px, geometry(), K, cv::Mat::zeros(1, 5, CV_64F), 3.0);
+    ASSERT_TRUE(pose.ok);
+    const double expected = roi_depth_query::plateYawStd(pose, geometry(), 600.0, px_std, 0.03);
+    EXPECT_LT(expected, 1.0) << px_std;
+    EXPECT_NEAR(d.normal_yaw_std, expected, 1e-4) << px_std;
+  }
+}
+
+TEST(NoiseSettings, DefaultsMatchTheConfigRobotsLoad)
+{
+  const auto node = makeNode({});
+  for (const char * key : {"plate.light_bar_spacing_m", "plate.light_bar_length_m",
+      "normal_yaw_px_std"})
+  {
+    EXPECT_DOUBLE_EQ(node->get_parameter(key).as_double(), armorGeometryValue(key)) << key;
+  }
 }
 
 TEST(NoiseSettings, UnusableValuesThrowAtStartup)
