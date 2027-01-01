@@ -95,6 +95,7 @@ public:
     min_kp_conf_ = declare_parameter<double>("keypoint_min_confidence", 0.5);
     kp_px_std_ = declare_parameter<double>("keypoint_px_std", 1.0);
     max_reproj_px_ = declare_parameter<double>("max_reproj_err_px", 3.0);
+    edge_on_ratio_ = declare_parameter<double>("edge_on_ratio", 0.25);
     yaw_std_floor_ = declare_parameter<double>("normal_yaw_std_floor_rad", 0.03);
     yaw_px_std_ = declare_parameter<double>("normal_yaw_px_std", 3.0);
     depth_noise_base_m_ = declare_parameter<double>("depth_noise_base_m", 0.03);
@@ -317,6 +318,9 @@ private:
   bool exact_stamp_sync_;
   std::deque<dji_serial_bridge::msg::ArmorKeypointsArray::ConstSharedPtr> pending_keypoints_;
   PlateGeometry geom_{};
+  // An edge-on plate hides little of the background, which only ever reads too far.
+  static constexpr double kEdgeOnFarGate = 1.0;  // sigma
+  double edge_on_ratio_;
   double min_kp_conf_, kp_px_std_, max_reproj_px_, yaw_std_floor_;
   std::atomic<double> yaw_px_std_;
   double depth_noise_base_m_, depth_noise_coeff_;
@@ -479,6 +483,8 @@ private:
     const double half_h = (det.size_y * scale_y_) / 2.0;
 
     PlatePose pose;
+    BarView bars{};
+    bool edge_on = false;
     cv::Matx33d K;
     bool kp_ok = det.has_keypoints;
     for (const auto & k : det.keypoints) {kp_ok = kp_ok && k.z >= min_kp_conf_;}
@@ -491,46 +497,59 @@ private:
       cv::Mat dist;
       {std::lock_guard lk(lut_mutex_); K = color_K_; dist = color_dist_.clone();}
       pose = solvePlatePose(px, geom_, K, dist, max_reproj_px_);
+      bars = viewBars(px, geom_, K, dist);
+      edge_on = bars.width_ratio < edge_on_ratio_ &&
+        bars.t[2] >= min_depth_m_ && bars.t[2] <= max_depth_m_;
       if (!pose.ok) {
         RCLCPP_DEBUG(get_logger(), "plate pose rejected: %s", pose.reject.c_str());
       }
     }
 
     std::optional<dji_serial_bridge::msg::PanelDetection> msg;
-    if (!pose.ok) {
+    if (!pose.ok && !edge_on) {
       msg = deprojectBox(cx, cy, half_w, half_h, D);
     } else {
-      const double z_pnp = pose.t[2];
+      const cv::Vec3d t_kp = edge_on ? bars.t : pose.t;
+      const double z_kp = t_kp[2];
       const double f = 0.5 * (K(0, 0) + K(1, 1));
       const double px_std = kp_px_std_ * 0.5 * (scale_x_ + scale_y_);
-      double z = z_pnp;
+      double z = z_kp;
       const auto depth = sampleDepth(cx, cy, half_w, half_h, D);
       if (depth) {
         const double sd = depthRangeStd(*depth, depth_noise_base_m_, depth_noise_coeff_);
-        const double sp = pnpRangeStd(
-          z_pnp, f, geom_.bar_spacing_m, px_std,
+        const double sp = edge_on ?
+          barRangeStd(z_kp, f, geom_.bar_length_m, px_std) :
+          pnpRangeStd(
+          z_kp, f, geom_.bar_spacing_m, px_std,
           std::abs(pose.outwardNormalOptical().dot(cv::normalize(pose.t))));
-        // Past 3 sigma the sample is off the plate (background): keep the PnP range alone.
-        if (std::abs(*depth - z_pnp) <= 3.0 * std::hypot(sd, sp)) {
-          z = fuseRange(*depth, sd, z_pnp, sp).z;
+        // Outside the gate the sample is off the plate (background): keep the keypoint range.
+        const double beyond = (*depth - z_kp) / std::hypot(sd, sp);
+        if (beyond >= -3.0 && beyond <= (edge_on ? kEdgeOnFarGate : 3.0)) {
+          z = fuseRange(*depth, sd, z_kp, sp).z;
         }
       }
-      const cv::Vec3d t = pose.t * (z / z_pnp);
-      const auto model = plateModelPoints(geom_);
+      const cv::Vec3d t = t_kp * (z / z_kp);
       msg.emplace();
-      for (int i = 0; i < 4; ++i) {
-        const cv::Vec3d m(model[i].x, model[i].y, model[i].z);
-        msg->corners[i] = toPoint(opticalToBody(pose.R * m + t));
-      }
       msg->center = toPoint(opticalToBody(t));
       msg->depth_m = static_cast<float>(z);
-      const cv::Vec3d nb = opticalToBody(pose.outwardNormalOptical());
-      msg->normal.x = nb[0];
-      msg->normal.y = nb[1];
-      msg->normal.z = nb[2];
-      msg->has_normal = true;
-      msg->normal_yaw_std = static_cast<float>(
-        plateYawStd(pose, geom_, f, yaw_px_std_ * 0.5 * (scale_x_ + scale_y_), yaw_std_floor_));
+      if (pose.ok) {
+        const auto model = plateModelPoints(geom_);
+        for (int i = 0; i < 4; ++i) {
+          const cv::Vec3d m(model[i].x, model[i].y, model[i].z);
+          msg->corners[i] = toPoint(opticalToBody(pose.R * m + t));
+        }
+        const cv::Vec3d nb = opticalToBody(pose.outwardNormalOptical());
+        msg->normal.x = nb[0];
+        msg->normal.y = nb[1];
+        msg->normal.z = nb[2];
+        msg->has_normal = true;
+        msg->normal_yaw_std = static_cast<float>(
+          plateYawStd(pose, geom_, f, yaw_px_std_ * 0.5 * (scale_x_ + scale_y_), yaw_std_floor_));
+      } else {
+        for (int i = 0; i < 4; ++i) {
+          msg->corners[i] = toPoint(opticalToBody(bars.corners[i] * (z / z_kp)));
+        }
+      }
       msg->robot_track_id = 0;
     }
     if (!msg) {return msg;}

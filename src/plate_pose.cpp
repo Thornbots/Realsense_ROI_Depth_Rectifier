@@ -81,6 +81,24 @@ PlatePose solvePlatePose(
   return out;
 }
 
+BarView viewBars(
+  const std::array<cv::Point2d, 4> & px, const PlateGeometry & g,
+  const cv::Matx33d & K, const cv::Mat & dist)
+{
+  const std::vector<cv::Point2d> img(px.begin(), px.end());
+  std::vector<cv::Point2d> n;
+  cv::undistortPoints(img, n, K, dist);
+  const double length = 0.5 * (cv::norm(n[3] - n[0]) + cv::norm(n[2] - n[1]));
+  const double spacing = 0.5 * cv::norm(n[1] + n[2] - n[0] - n[3]);
+  const double z = g.bar_length_m / length;
+  BarView out{(spacing / g.bar_spacing_m) / (length / g.bar_length_m), {}, {}};
+  for (int i = 0; i < 4; ++i) {
+    out.corners[i] = {n[i].x * z, n[i].y * z, z};
+    out.t += 0.25 * out.corners[i];
+  }
+  return out;
+}
+
 bool rangeNoiseUsable(double px_std, double base_m, double coeff, double min_m, double max_m)
 {
   const auto usable = [](double sigma) {return sigma >= 1e-6 && sigma <= 1e6;};

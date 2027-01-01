@@ -62,6 +62,12 @@ solved with `SOLVEPNP_IPPE` (the bar rectangle isn't square) against the colour 
 the box depth sample and the PnP range by inverse variance, with the tracker's depth noise model; depth
 more than 3σ from PnP is dropped.
 
+**Edge-on plates.** Past about 75°, when the bars' spacing looks under `edge_on_ratio` (0.25; 0 turns this
+off) of its head-on size against their length, the depth sample is often the background, and noise can make
+the solve fail. The range then comes from the bars' length, and depth joins it only up to 1σ beyond, since
+background reads too far. A failed solve still publishes the position, without a normal. The cost is some
+accuracy where the camera does see the plate.
+
 PnP also reads short, and its modelled noise counts only scatter. With 1 px of corner noise on the 0.131 × 0.055 m
 panel, head-on range is 0.27 m short at 4 m and 0.65 m at 6 m (Monte Carlo), so total error is up to 1.3× the
 model's.
@@ -70,9 +76,9 @@ That's the cautious case: v5's mean corner error on rendered test images, 0.81 p
 alone is then 0.14 m short at 4 m and 0.36 m at 6 m. Where the depth camera sees the panel, fusing removes over
 half of that from 3 m out, leaving 0.05 m and 0.13 m.
 
-A solve that throws, lands behind the camera, faces away or exceeds `max_reproj_err_px` falls back to the
-box path, as do low-confidence keypoints. A bad solve alone never drops a detection, but the box path still
-needs valid depth.
+Any other solve that throws, lands behind the camera, faces away or exceeds `max_reproj_err_px` falls back to
+the box path, as do low-confidence keypoints at any angle. A bad solve alone never drops a detection, but the
+box path still needs valid depth.
 
 **Flip ambiguity.** A small plane has two near-equal poses mirrored about the line of sight; at 1 px noise
 the lower-error pick is wrong 40–50% of the time. The node publishes that pick anyway; `target_tracker`

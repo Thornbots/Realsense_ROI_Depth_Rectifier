@@ -51,6 +51,18 @@ PlatePose solvePlatePose(
   const std::array<cv::Point2d, 4> & px, const PlateGeometry & g,
   const cv::Matx33d & K, const cv::Mat & dist, double max_reproj_err_px);
 
+// The plate from its light bars' length alone, which a turned plate keeps.
+struct BarView
+{
+  double width_ratio;                // bar spacing over bar length, 1 when head-on, 0 when edge-on
+  cv::Vec3d t;                       // plate centre, optical frame, m
+  std::array<cv::Vec3d, 4> corners;  // at the centre's depth
+};
+
+BarView viewBars(
+  const std::array<cv::Point2d, 4> & px, const PlateGeometry & g,
+  const cv::Matx33d & K, const cv::Mat & dist);
+
 inline cv::Vec3d opticalToBody(const cv::Vec3d & o) {return {o[2], -o[0], -o[1]};}
 
 // Keep equal to thornbots_pkg target_tracker's model.
@@ -64,6 +76,11 @@ inline double pnpRangeStd(
   double z, double f_px, double bar_spacing_m, double px_std, double cos_view = 1.0)
 {
   return std::sqrt(2.0) * z * z * px_std / (f_px * bar_spacing_m * std::max(cos_view, 0.2));
+}
+
+inline double barRangeStd(double z, double f_px, double bar_length_m, double px_std)
+{
+  return z * z * px_std / (f_px * bar_length_m);
 }
 
 bool rangeNoiseUsable(double px_std, double base_m, double coeff, double min_m, double max_m);

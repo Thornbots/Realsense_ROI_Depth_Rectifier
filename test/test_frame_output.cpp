@@ -118,7 +118,7 @@ protected:
     spin(400ms);
   }
 
-  void send_depth(int sec, int width = 640, int height = 480)
+  void send_depth(int sec, int width = 640, int height = 480, int depth_mm = 1000)
   {
     sensor_msgs::msg::Image msg;
     msg.header.stamp.sec = sec;
@@ -126,16 +126,16 @@ protected:
     msg.encoding = "16UC1"; msg.step = 2 * width;
     msg.data.resize(msg.step * msg.height);
     for (size_t i = 0; i < msg.data.size(); i += 2) {
-      msg.data[i] = 0xe8; msg.data[i + 1] = 0x03;
+      msg.data[i] = depth_mm & 0xff; msg.data[i + 1] = depth_mm >> 8;
     }
     depth->publish(msg);
     spin(100ms);
   }
 
-  // A plate 3 m ahead, turned 70 degrees, as noise-free keypoints; returns them in colour px.
-  std::array<cv::Point2d, 4> send_turned_plate(int sec)
+  // A plate 3 m ahead, turned by yaw_deg, as noise-free keypoints; returns them in colour px.
+  std::array<cv::Point2d, 4> send_turned_plate(int sec, double yaw_deg = 70.0)
   {
-    const double yaw = 70.0 * M_PI / 180.0, c = std::cos(yaw), s = std::sin(yaw);
+    const double yaw = yaw_deg * M_PI / 180.0, c = std::cos(yaw), s = std::sin(yaw);
     const cv::Matx33d R(c, 0, s, 0, 1, 0, -s, 0, c);
     const auto model = roi_depth_query::plateModelPoints(geometry());
     dji_serial_bridge::msg::ArmorKeypointsArray msg;
@@ -192,6 +192,44 @@ TEST_P(FrameOutput, PublishesOncePerInput)
     EXPECT_EQ(received[i].header.stamp.sec, stamps[i]);
     EXPECT_EQ(received[i].header.frame_id, "camera");
     EXPECT_EQ(received[i].detections.size(), i == 5 ? 1u : 0u);
+  }
+}
+
+TEST_P(FrameOutput, EdgeOnPlateIgnoresTheWallBehind)
+{
+  if (GetParam() != "armor_keypoints") {GTEST_SKIP();}
+  calibrate();
+  send_depth(1, 640, 480, 4500);
+  for (double yaw_deg : {80.0, 85.0, 87.0, 93.0}) {  // past 90 the solve fails, as with noise
+    received.clear();
+    send_turned_plate(1, yaw_deg);
+    ASSERT_EQ(received.size(), 1u) << yaw_deg;
+    ASSERT_EQ(received[0].detections.size(), 1u) << yaw_deg;
+    const auto & panel = received[0].detections[0];
+    EXPECT_EQ(panel.has_normal, yaw_deg < 90.0) << yaw_deg;
+    EXPECT_NEAR(panel.depth_m, 3.0, 0.05) << yaw_deg;
+    EXPECT_NEAR(panel.center.x, 3.0, 0.05) << yaw_deg;
+    EXPECT_NEAR(panel.center.y, 0.0, 0.01) << yaw_deg;
+    for (const auto & corner : panel.corners) {
+      EXPECT_NEAR(corner.x, 3.0, 0.1) << yaw_deg;
+    }
+  }
+}
+
+TEST_P(FrameOutput, EdgeOnPlateStillUsesDepthOnIt)
+{
+  if (GetParam() != "armor_keypoints") {GTEST_SKIP();}
+  calibrate();
+  int sec = 0;
+  for (int depth_mm : {2850, 3150}) {
+    received.clear();
+    send_depth(++sec, 640, 480, depth_mm);
+    send_turned_plate(sec, 85.0);
+    ASSERT_EQ(received.size(), 1u);
+    ASSERT_EQ(received[0].detections.size(), 1u);
+    const double pulled = (received[0].detections[0].depth_m - 3.0) / (depth_mm / 1000.0 - 3.0);
+    EXPECT_GT(pulled, 0.3) << depth_mm;
+    EXPECT_LT(pulled, 0.9) << depth_mm;
   }
 }
 
