@@ -72,6 +72,10 @@ PnP also reads short, and its modelled noise counts only scatter. With 1 px of c
 panel, head-on range is 0.27 m short at 4 m and 0.65 m at 6 m (Monte Carlo), so total error is up to 1.3× the
 model's.
 
+That's the cautious case: v5's mean corner error on rendered test images, 0.81 px, is about 0.65 px per axis. PnP
+alone is then 0.14 m short at 4 m and 0.36 m at 6 m. Where the depth camera sees the panel, fusing removes over
+half of that from 3 m out, leaving 0.05 m and 0.13 m.
+
 Any other solve that throws, lands behind the camera, faces away or exceeds `max_reproj_err_px` falls back to
 the box path, as do low-confidence keypoints at any angle. A bad solve alone never drops a detection, but the
 box path still needs valid depth.
