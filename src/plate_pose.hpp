@@ -59,8 +59,7 @@ inline double depthRangeStd(double z, double base_m, double coeff)
   return base_m + coeff * z * z;
 }
 
-// sqrt(2) z^2 sigma_px / (f L cos(view)); sqrt(2) covers PnP's short bias as well as its scatter
-// (test_plate_pose's Monte Carlo).
+// sqrt(2) z^2 sigma_px / (f L cos(view)); sqrt(2) is fitted to test_plate_pose's Monte Carlo.
 inline double pnpRangeStd(
   double z, double f_px, double bar_spacing_m, double px_std, double cos_view = 1.0)
 {
@@ -78,19 +77,16 @@ struct FusedRange
 
 FusedRange fuseRange(double z_depth, double std_depth, double z_pnp, double std_pnp);
 
-// 1-sigma, rad, about the camera's up axis.
+// 1-sigma, rad, about the camera's up axis, for a plate at this true pose.
 double normalYawStd(
   const cv::Vec3d & t_optical, const cv::Vec3d & n_optical, const PlateGeometry & g,
   double f_px, double px_std, double floor_rad);
 
+// normalYawStd at the angle nearest head-on within 2 sigma of the reading: near head-on the
+// measured angle is mostly noise.
 double plateYawStd(
   const PlatePose & pose, const PlateGeometry & g, double f_px, double px_std,
   double floor_rad);
-
-// Withhold the normal when true: widening sigma would let a flipped yaw pass the tracker's gate.
-bool plateYawAmbiguous(
-  const PlatePose & pose, const PlateGeometry & g, double f_px, double px_std,
-  double floor_rad, double max_reproj_err_px);
 
 }  // namespace roi_depth_query
 

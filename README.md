@@ -62,15 +62,32 @@ solved with `SOLVEPNP_IPPE` (the bar rectangle isn't square) against the colour 
 the box depth sample and the PnP range by inverse variance, with the tracker's depth noise model; depth
 more than 3σ from PnP is dropped.
 
+PnP also reads short, and its modelled noise counts only scatter. With 1 px of corner noise on the 0.131 × 0.055 m
+panel, head-on range is 0.27 m short at 4 m and 0.65 m at 6 m (Monte Carlo), so total error is up to 1.3× the
+model's.
+
 A solve that throws, lands behind the camera, faces away or exceeds `max_reproj_err_px` falls back to the
 box path, as do low-confidence keypoints. A bad solve alone never drops a detection, but the box path still
 needs valid depth.
 
 **Flip ambiguity.** A small plane has two near-equal poses mirrored about the line of sight; at 1 px noise
-the lower-error pick is wrong 40–50% of the time. When the other solution also reprojects within
-`max_reproj_err_px` and its yaw differs by over 2σ, position is kept and `has_normal` is false. Don't widen
-σ instead: a flipped yaw would pass the tracker's gate. Resolving it needs a prior this node lacks, such as
-the 15° cant against gravity.
+the lower-error pick is wrong 40–50% of the time. The node publishes that pick anyway; `target_tracker`
+uses a normal only when its mirror doesn't fit the track. Resolving it here needs a prior this node lacks,
+such as the 15° cant against gravity.
+
+**Yaw std.** `normal_yaw_std` is the model std at the plate angle nearest head-on that the reading allows
+within 2σ, not at the measured angle: near head-on the measured angle is mostly noise, and its own std
+would trust the noisiest readings most ([#37](https://github.com/Thornbots/Realsense_ROI_Depth_Rectifier/issues/37)).
+The model assumes `normal_yaw_px_std` of corner noise (3 px in `armor_geometry.yaml`), apart from
+`keypoint_px_std`, which weights the range fusion. It counts the bar length's noise too, since the bar
+spacing over the bar length gives cos(yaw). At 3 m with 1 px of real noise, the median σ is π up to 45°
+from head-on, so those plates carry no yaw; it is about 0.35 rad at 60° and 0.2 at 70°. Single readings
+scatter around those medians, more with more noise. If the real noise is above what the model assumes, σ
+is too small and the tracker trusts noisy normals; PLATE-yaw says when to turn them off in `target_tracker`. The
+0.131 × 0.055 m panel is short, so its cos(yaw) is noisy: in sim, 2 px assumed only holds up to 1.5 px of
+real noise, and 3 px holds up to 2 px ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
+`ros2 param set /roi_depth_node normal_yaw_px_std 2.0` changes it at once; write `2.0`, as `2` is an integer
+and is rejected.
 
 ### Depth-to-colour match
 
@@ -87,12 +104,20 @@ sizes. `extrinsics.rotation` is 9 values column-major, `extrinsics.translation` 
 
 ## Constraints
 
-- `config/armor_geometry.yaml` must describe the rectangle through the deployed model's four keypoints, so change
-  it together with the model. Nothing reports a mismatch
+- `config/armor_geometry.yaml` must be the rectangle through the deployed model's four keypoints, so change
+  it only together with the model. It is 0.131 × 0.055 m: the old sticker panel's lit strips, measured from
+  the AM02 / sentry CAD and not yet checked on a robot
+  ([context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits)).
+  `yolo26s_26_midseason` v6 is trained to put its keypoints there on LED panels too, so one size covers both
+  ([corners](https://github.com/Thornbots/model-training/blob/main/docs/armor-v6.md)). v5 marks an LED panel's
+  outer LEDs instead, 0.10931 × 0.08359 m; with this file its range reads a third short. Any launch running
+  keypoint mode must load this file.
+- A wrong size looks like a turn or a range error, and nothing reports it
   ([#42](https://github.com/Thornbots/Realsense_ROI_Depth_Rectifier/issues/42)). The 3 px `max_reproj_err_px`
-  check rejects the wrong rectangle only up close: from about 0.8 m it passes, and the 3σ gate then drops the
-  depth sample, not the PnP range. With 2027 LED panels and the old 0.135 × 0.055 m values, range reads a third
-  short. Any launch running keypoint mode must load this file.
+  check rejects even v5's corners only closer than about 0.8 m; past that the 3σ gate drops the correct depth
+  sample, not the PnP range. Smaller errors stay under 0.05 px: at 3 m, 0.135 m set against 0.1315 m strips reads 23°
+  at 20° and PnP range up to 3% long, and 0.135 × 0.055 against 0.1309 × 0.0596 reads 22° head-on and range
+  4-8% short ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
 - Keypoints must be in the panel's own order, TL, TR, BR, BL as seen from the front. Sorting them by image
   position is wrong once the panel rolls past about 37°.
 - `roi_depth_node.cpp` letterbox inverse must match `DnnImageEncoderNode` (one scale, padding split evenly,

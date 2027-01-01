@@ -1,6 +1,8 @@
-# 2027 LED panel: the rectangle through the detector's four keypoints, m. Change it only together
-# with the model. See README.md#constraints.
+# The rectangle through the detector's four keypoints, m: the old sticker panel's lit strips, from the
+# AM02 / sentry CAD, not yet checked on a robot. yolo26s_26_midseason v6 puts LED panels' keypoints
+# at the same size, so both use it. Change it only together with the model (README.md#constraints).
 /**:
   ros__parameters:
-    plate.light_bar_spacing_m: 0.10931  # width
-    plate.light_bar_length_m: 0.08359   # height
+    plate.light_bar_spacing_m: 0.131  # lit strip to lit strip
+    plate.light_bar_length_m: 0.055
+    normal_yaw_px_std: 3.0  # px of corner noise the yaw std assumes for this panel

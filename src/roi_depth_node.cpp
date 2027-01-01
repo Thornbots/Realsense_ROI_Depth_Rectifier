@@ -15,6 +15,7 @@
 #include <librealsense2/rsutil.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <deque>
 #include <limits>
@@ -89,12 +90,13 @@ public:
     keypoints_topic_ = declare_parameter<std::string>("keypoints_topic", "/cv/armor_keypoints");
     exact_stamp_sync_ = declare_parameter<bool>("exact_stamp_sync", false);
     // Mirrors config/armor_geometry.yaml.
-    geom_.bar_spacing_m = declare_parameter<double>("plate.light_bar_spacing_m", 0.10931);
-    geom_.bar_length_m = declare_parameter<double>("plate.light_bar_length_m", 0.08359);
+    geom_.bar_spacing_m = declare_parameter<double>("plate.light_bar_spacing_m", 0.131);
+    geom_.bar_length_m = declare_parameter<double>("plate.light_bar_length_m", 0.055);
     min_kp_conf_ = declare_parameter<double>("keypoint_min_confidence", 0.5);
     kp_px_std_ = declare_parameter<double>("keypoint_px_std", 1.0);
     max_reproj_px_ = declare_parameter<double>("max_reproj_err_px", 3.0);
     yaw_std_floor_ = declare_parameter<double>("normal_yaw_std_floor_rad", 0.03);
+    yaw_px_std_ = declare_parameter<double>("normal_yaw_px_std", 3.0);
     depth_noise_base_m_ = declare_parameter<double>("depth_noise_base_m", 0.03);
     depth_noise_coeff_ = declare_parameter<double>("depth_noise_range_coeff", 0.01);
     if (!rangeNoiseUsable(
@@ -106,6 +108,9 @@ public:
     }
     if (!(yaw_std_floor_ >= 0.0 && yaw_std_floor_ <= M_PI)) {
       throw std::invalid_argument("normal_yaw_std_floor_rad must be in [0, pi]");
+    }
+    if (!(std::isfinite(yaw_px_std_) && yaw_px_std_ > 0.0)) {
+      throw std::invalid_argument("normal_yaw_px_std must be positive and finite");
     }
 
     rclcpp::QoS sensor_qos = rclcpp::SensorDataQoS();
@@ -136,6 +141,26 @@ public:
 
     // Empty until extrinsics_relay_node sets them.
     extr_param_check_ = add_on_set_parameters_callback(&RoiDepthNode::checkExtrinsics);
+    yaw_px_check_ = add_on_set_parameters_callback(
+      [this](const std::vector<rclcpp::Parameter> & params) {
+        rcl_interfaces::msg::SetParametersResult result;
+        result.successful = true;
+        for (const auto & p : params) {
+          if (p.get_name() != "normal_yaw_px_std") {continue;}
+          const double v = p.as_double();
+          if (!(std::isfinite(v) && v > 0.0)) {
+            result.successful = false;
+            result.reason = "normal_yaw_px_std must be positive and finite";
+          }
+        }
+        return result;
+      });
+    yaw_px_apply_ = add_post_set_parameters_callback(
+      [this](const std::vector<rclcpp::Parameter> & params) {
+        for (const auto & p : params) {
+          if (p.get_name() == "normal_yaw_px_std") {yaw_px_std_ = p.as_double();}
+        }
+      });
     declare_parameter("extrinsics.rotation", std::vector<double>{});
     declare_parameter("extrinsics.translation", std::vector<double>{});
 
@@ -195,7 +220,7 @@ public:
       max_detections_);
     if (input_mode_ == "armor_keypoints") {
       RCLCPP_INFO(
-        get_logger(), "  plate light bars: spacing %.5f m, length %.5f m",
+        get_logger(), "  plate light bars: spacing %.3f m, length %.3f m",
         geom_.bar_spacing_m, geom_.bar_length_m);
     }
   }
@@ -255,6 +280,8 @@ private:
 
   rclcpp::TimerBase::SharedPtr extr_param_timer_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr extr_param_check_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr yaw_px_check_;
+  rclcpp::node_interfaces::PostSetParametersCallbackHandle::SharedPtr yaw_px_apply_;
 
   DepthMatcher matcher_;  // guarded by lut_mutex_, as is everything it is built from
   std::mutex lut_mutex_;
@@ -291,6 +318,7 @@ private:
   std::deque<dji_serial_bridge::msg::ArmorKeypointsArray::ConstSharedPtr> pending_keypoints_;
   PlateGeometry geom_{};
   double min_kp_conf_, kp_px_std_, max_reproj_px_, yaw_std_floor_;
+  std::atomic<double> yaw_px_std_;
   double depth_noise_base_m_, depth_noise_coeff_;
   cv::Matx33d color_K_;   // guarded by lut_mutex_, as is color_dist_
   cv::Mat color_dist_;
@@ -496,15 +524,13 @@ private:
       }
       msg->center = toPoint(opticalToBody(t));
       msg->depth_m = static_cast<float>(z);
-      if (!plateYawAmbiguous(pose, geom_, f, px_std, yaw_std_floor_, max_reproj_px_)) {
-        const cv::Vec3d nb = opticalToBody(pose.outwardNormalOptical());
-        msg->normal.x = nb[0];
-        msg->normal.y = nb[1];
-        msg->normal.z = nb[2];
-        msg->has_normal = true;
-        msg->normal_yaw_std = static_cast<float>(
-          plateYawStd(pose, geom_, f, px_std, yaw_std_floor_));
-      }
+      const cv::Vec3d nb = opticalToBody(pose.outwardNormalOptical());
+      msg->normal.x = nb[0];
+      msg->normal.y = nb[1];
+      msg->normal.z = nb[2];
+      msg->has_normal = true;
+      msg->normal_yaw_std = static_cast<float>(
+        plateYawStd(pose, geom_, f, yaw_px_std_ * 0.5 * (scale_x_ + scale_y_), yaw_std_floor_));
       msg->robot_track_id = 0;
     }
     if (!msg) {return msg;}

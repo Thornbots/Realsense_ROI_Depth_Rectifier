@@ -96,41 +96,54 @@ FusedRange fuseRange(double z_depth, double std_depth, double z_pnp, double std_
   return {(wd * z_depth + wp * z_pnp) / (wd + wp), std::sqrt(1.0 / (wd + wp)), wd / (wd + wp)};
 }
 
+namespace
+{
+
+// Relative to the line of sight, in the body horizontal plane.
+double lineOfSightYaw(const cv::Vec3d & t_optical, const cv::Vec3d & n_optical)
+{
+  const cv::Vec3d ray = opticalToBody(t_optical);
+  const cv::Vec3d n = opticalToBody(n_optical);
+  return std::atan2(n[1], n[0]) - std::atan2(-ray[1], -ray[0]);
+}
+
+// cos(theta) is the bar spacing over the bar length; both carry px_std.
+double cosYawStd(double theta, double z, const PlateGeometry & g, double f_px, double px_std)
+{
+  return std::hypot(
+    px_std * z / (f_px * g.bar_spacing_m),
+    std::cos(theta) * px_std * z / (f_px * g.bar_length_m));
+}
+
+double yawStdAt(
+  double theta, double z, const PlateGeometry & g, double f_px, double px_std, double floor_rad)
+{
+  const double d_persp = f_px * g.bar_length_m * g.bar_spacing_m * std::cos(theta) / (z * z);
+  const double s = std::sin(theta) / cosYawStd(theta, z, g, f_px, px_std);
+  const double info = s * s + d_persp * d_persp / (4.0 * px_std * px_std);
+  const double sd = info > 0.0 ? 1.0 / std::sqrt(info) : M_PI;
+  return std::clamp(sd, floor_rad, M_PI);
+}
+
+}  // namespace
+
 double normalYawStd(
   const cv::Vec3d & t_optical, const cv::Vec3d & n_optical, const PlateGeometry & g,
   double f_px, double px_std, double floor_rad)
 {
-  // Relative to the line of sight, in the body horizontal plane.
-  const cv::Vec3d ray = opticalToBody(t_optical);
-  const cv::Vec3d n = opticalToBody(n_optical);
-  const double theta = std::atan2(n[1], n[0]) - std::atan2(-ray[1], -ray[0]);
-  const double z = cv::norm(t_optical);
-  const double W = g.bar_spacing_m, H = g.bar_length_m;
-  const double d_persp = f_px * H * W * std::cos(theta) / (z * z);
-  const double d_width = f_px * W * std::sin(theta) / z;
-  const double s2 = px_std * px_std;
-  const double info = d_persp * d_persp / (4.0 * s2) + d_width * d_width / s2;
-  const double sd = info > 0.0 ? 1.0 / std::sqrt(info) : M_PI;
-  return std::clamp(sd, floor_rad, M_PI);
+  return yawStdAt(
+    lineOfSightYaw(t_optical, n_optical), cv::norm(t_optical), g, f_px, px_std, floor_rad);
 }
 
 double plateYawStd(
   const PlatePose & pose, const PlateGeometry & g, double f_px, double px_std,
   double floor_rad)
 {
-  return normalYawStd(pose.t, pose.outwardNormalOptical(), g, f_px, px_std, floor_rad);
-}
-
-bool plateYawAmbiguous(
-  const PlatePose & pose, const PlateGeometry & g, double f_px, double px_std,
-  double floor_rad, double max_reproj_err_px)
-{
-  if (pose.alt_reproj_err_px > max_reproj_err_px) {return false;}
-  const cv::Vec3d a = opticalToBody(pose.alt_normal_optical);
-  const cv::Vec3d b = opticalToBody(pose.outwardNormalOptical());
-  const double gap = std::atan2(a[1], a[0]) - std::atan2(b[1], b[0]);
-  return std::abs(std::atan2(std::sin(gap), std::cos(gap))) >
-         2.0 * plateYawStd(pose, g, f_px, px_std, floor_rad);
+  const double theta = lineOfSightYaw(pose.t, pose.outwardNormalOptical());
+  const double z = cv::norm(pose.t);
+  const double cos_near = std::min(
+    1.0, std::abs(std::cos(theta)) + 2.0 * cosYawStd(theta, z, g, f_px, px_std));
+  return yawStdAt(std::acos(cos_near), z, g, f_px, px_std, floor_rad);
 }
 
 }  // namespace roi_depth_query

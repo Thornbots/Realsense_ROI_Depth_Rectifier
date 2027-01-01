@@ -74,6 +74,8 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_frame_output rclcpp rclcpp_components sensor_msgs geometry_msgs
     vision_msgs realsense2_camera_msgs cv_bridge dji_serial_bridge)
   target_link_libraries(test_frame_output roi_depth_node)
+  set(ARMOR_GEOMETRY ARMOR_GEOMETRY_YAML="${CMAKE_CURRENT_SOURCE_DIR}/config/armor_geometry.yaml")
+  target_compile_definitions(test_frame_output PRIVATE ${ARMOR_GEOMETRY})
   ament_add_gtest(test_extrinsics_relay test/test_extrinsics_relay.cpp TIMEOUT 120 ${TEST_DOMAIN})
   ament_target_dependencies(test_extrinsics_relay rclcpp realsense2_camera_msgs)
   target_compile_definitions(test_extrinsics_relay PRIVATE
@@ -96,6 +98,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_plate_pose test/test_plate_pose.cpp src/plate_pose.cpp)
   target_include_directories(test_plate_pose PRIVATE src ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(test_plate_pose ${OpenCV_LIBS})
+  target_compile_definitions(test_plate_pose PRIVATE ${ARMOR_GEOMETRY})
   ament_add_gtest(test_depth_match test/test_depth_match.cpp src/depth_match.cpp)
   target_include_directories(test_depth_match PRIVATE
     src ${realsense2_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS})
@@ -106,6 +109,7 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_range_match rclcpp rclcpp_components sensor_msgs geometry_msgs
     vision_msgs realsense2_camera_msgs cv_bridge dji_serial_bridge)
   target_link_libraries(test_range_match roi_depth_node)
+  target_compile_definitions(test_range_match PRIVATE ${ARMOR_GEOMETRY})
 endif()
 
 ament_package()
