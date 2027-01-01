@@ -109,6 +109,7 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_range_match rclcpp rclcpp_components sensor_msgs geometry_msgs
     vision_msgs realsense2_camera_msgs cv_bridge dji_serial_bridge)
   target_link_libraries(test_range_match roi_depth_node)
+  target_compile_definitions(test_range_match PRIVATE ${ARMOR_GEOMETRY})
 endif()
 
 ament_package()

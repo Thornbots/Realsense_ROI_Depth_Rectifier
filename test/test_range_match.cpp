@@ -28,6 +28,7 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
 
+#include "armor_geometry_yaml.hpp"
 #include "roi_depth_node.hpp"
 
 using namespace std::chrono_literals;
@@ -37,7 +38,8 @@ namespace
 {
 constexpr double kF = 600.0, kCx = 320.0, kCy = 240.0;
 constexpr double kU = 400.0, kV = 200.0;  // plate centre, colour px
-constexpr double kPlate = 0.131, kBar = 0.055;
+const double kPlate = armorGeometryValue("plate.light_bar_spacing_m");
+const double kBar = armorGeometryValue("plate.light_bar_length_m");
 
 struct Scene
 {

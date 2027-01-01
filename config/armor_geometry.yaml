@@ -1,5 +1,6 @@
-# Old sticker panel: the lit strips' keypoint rectangle from the AM02 / sentry CAD, not yet checked
-# on a robot. LED panels need another size unless the model was trained on both (README.md#constraints).
+# The rectangle through the detector's four keypoints, m: the old sticker panel's lit strips, from the
+# AM02 / sentry CAD, not yet checked on a robot. yolo26s_26_midseason v6 puts LED panels' keypoints
+# at the same size, so both use it. Change it only together with the model (README.md#constraints).
 /**:
   ros__parameters:
     plate.light_bar_spacing_m: 0.131  # lit strip to lit strip

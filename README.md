@@ -62,6 +62,14 @@ solved with `SOLVEPNP_IPPE` (the bar rectangle isn't square) against the colour 
 the box depth sample and the PnP range by inverse variance, with the tracker's depth noise model; depth
 more than 3σ from PnP is dropped.
 
+PnP also reads short, and its modelled noise counts only scatter. With 1 px of corner noise on the 0.131 × 0.055 m
+panel, head-on range is 0.27 m short at 4 m and 0.65 m at 6 m (Monte Carlo), so total error is up to 1.3× the
+model's.
+
+That's the cautious case: v5's mean corner error on rendered test images, 0.81 px, is about 0.65 px per axis. PnP
+alone is then 0.14 m short at 4 m and 0.36 m at 6 m. Where the depth camera sees the panel, fusing removes over
+half of that from 3 m out, leaving 0.05 m and 0.13 m.
+
 A solve that throws, lands behind the camera, faces away or exceeds `max_reproj_err_px` falls back to the
 box path, as do low-confidence keypoints. A bad solve alone never drops a detection, but the box path still
 needs valid depth.
@@ -100,14 +108,22 @@ sizes. `extrinsics.rotation` is 9 values column-major, `extrinsics.translation` 
 
 ## Constraints
 
-- `config/armor_geometry.yaml` holds the old sticker panel's lit strips, 0.131 × 0.055 m, measured from
+- `config/armor_geometry.yaml` must be the rectangle through the deployed model's four keypoints, so change
+  it only together with the model. It is 0.131 × 0.055 m: the old sticker panel's lit strips, measured from
   the AM02 / sentry CAD and not yet checked on a robot
-  ([context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits)). LED panels need
-  their own size unless the model marks both panels the same way. Any launch running keypoint mode must
-  load this file. A wrong size looks like a turn or a range error, and the reprojection error stays under
-  0.05 px, so the node can't tell: at 3 m, 0.135 m set against 0.1315 m strips reads 23° at 20° and PnP
-  range up to 3% long, and 0.135 × 0.055 against 0.1309 × 0.0596 reads 22° head-on and range 4-8%
-  short ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
+  ([context](../docs/ARCC_2026_SENTRY_CONTEXT.md#armor-geometry-and-building-limits)).
+  `yolo26s_26_midseason` v6 is trained to put its keypoints there on LED panels too, so one size covers both
+  ([corners](https://github.com/Thornbots/model-training/blob/main/docs/armor-v6.md)). v5 marks an LED panel's
+  outer LEDs instead, 0.10931 × 0.08359 m; with this file its range reads a third short. Any launch running
+  keypoint mode must load this file.
+- A wrong size looks like a turn or a range error, and nothing reports it
+  ([#42](https://github.com/Thornbots/Realsense_ROI_Depth_Rectifier/issues/42)). The 3 px `max_reproj_err_px`
+  check rejects even v5's corners only closer than about 0.8 m; past that the 3σ gate drops the correct depth
+  sample, not the PnP range. Smaller errors stay under 0.05 px: at 3 m, 0.135 m set against 0.1315 m strips reads 23°
+  at 20° and PnP range up to 3% long, and 0.135 × 0.055 against 0.1309 × 0.0596 reads 22° head-on and range
+  4-8% short ([PLATE-yaw](../docs/ROBOT_TESTS.md#lidar-and-camera)).
+- Keypoints must be in the panel's own order, TL, TR, BR, BL as seen from the front. Sorting them by image
+  position is wrong once the panel rolls past about 37°.
 - `roi_depth_node.cpp` letterbox inverse must match `DnnImageEncoderNode` (one scale, padding split evenly,
   truncated resize). An error here or in the [axis conversion](#coordinate-convention) gives plausible but
   misaimed points.
