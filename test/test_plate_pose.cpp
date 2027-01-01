@@ -152,6 +152,19 @@ TEST(PlatePose, NoiseFreeRecoversPose) {
   }
 }
 
+TEST(PlatePose, BarsGiveRangeAndWidthAtAnyYaw) {
+  for (double yaw_deg : {0.0, 45.0, 75.0, 85.0, 87.0}) {
+    for (double range : {1.0, 4.0, 8.0}) {
+      const cv::Vec3d t(0.0, 0.05, range);
+      const auto px = project(plateRotation(rad(yaw_deg), 0.0), t);
+      const auto bars = roi_depth_query::viewBars(px, kGeom, kK, kNoDist);
+      EXPECT_NEAR(bars.t[2], range, 0.02 * range) << yaw_deg;
+      EXPECT_NEAR(bars.t[1] / bars.t[2], t[1] / t[2], 0.01) << yaw_deg;
+      EXPECT_NEAR(bars.width_ratio, std::cos(rad(yaw_deg)), 0.02) << yaw_deg << ' ' << range;
+    }
+  }
+}
+
 TEST(PlatePose, NoisyYawAndPosition) {
   std::printf(
     "range yaw | rms_yaw med_yaw oracle_med flip | rms_pos z_std mc/model | "
